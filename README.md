@@ -52,7 +52,7 @@ RustLoader 不是"又一个 Lua 加载器"。它把整个模组编译成**原生
 
 ```bash
 # 1. 拿到代码
-git clone <this-repo> RustLoader && cd RustLoader
+git clone https://github.com/zhuxihan123/RustLoader.git && cd RustLoader
 
 # 2. 从最小示例开始
 python tools/newmod.py ../my-mod --id example.my_mod     # 或 cp -r examples/hello ../my-mod
