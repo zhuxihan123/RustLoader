@@ -1,0 +1,94 @@
+# 安装、更新、卸载：哪些能自动，哪些必须手点
+
+## 为什么不能全自动
+
+TEF 管理器用 `<mods>/zhuxihan123.rustloader/db/*.bin` 维护"已安装清单"，
+`enables.txt` 只是启用列表。直接往 `mod/<pkgId>/` 拷文件不会登记，加载器也不扫描这个目录——
+它以 db 为准。所以安装的最后一下（点"导入"）必须在 TEF 管理器里完成。
+
+已实测的目录结构：
+
+```
+/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/
+├── db/{data.bin,index.bin,meta.bin}      # TEF 的清单（不要手改）
+├── enables.txt                            # 启用的包 ID 列表
+├── logs/<pkgId>/rustloader.log            # 加载器日志
+├── mod/<pkgId>/                            # mod 的文件
+└── private/<pkgId>/                        # SDK 给 mod 的私有目录
+```
+
+## 安装
+
+```powershell
+# 1. 打包（产出 dist/RustLoader-<名字>-android-arm64.zip）
+python tools\build-android.ps1
+
+# 2. 校验 + 推到手机（不会导入，只负责放到位）
+powershell -ExecutionPolicy Bypass -File tools\push-mod.ps1 dist\RustLoader-<名字>-android-arm64.zip
+
+# 3. 手点：TEF 管理器 -> 模组 -> 导入/安装 -> 选 Download/RustLoader 里的 zip
+
+# 4. 验证：启动游戏并抓日志
+python tools\device-test.ps1 -ModId <pkgId>
+```
+
+成功的日志应该包含：
+
+```
+[INFO] capabilities: ABI 24 (33/33 features)
+[INFO] mod initialized: <你的 mod_id>
+```
+
+自测包还应有 `SELFTEST SUMMARY passed=6 failed=0`。
+
+## 更新
+
+1. 改版本号：`Info.json` 的 `version` / `versionCode`、`Cargo.toml` 的 `version`。
+   先跑 `python tools/check_versions.py`，它会拦住"三个地方不一致"。
+2. 重新打包、推送，在 TEF 里对同一个 `pkgId` 再导入一次（覆盖安装）。
+3. 版本号没变时，TEF 可能认为"没更新"——这是最常见的"更新无效"原因。
+
+`private/<pkgId>/` 的数据在覆盖安装后是否保留，尚未实测；当前按"保留"处理，实测后在此更新。
+
+## 卸载
+
+在 TEF 管理器里删除/禁用是正路。之后检查残留：
+
+```powershell
+$root = "/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader"
+adb shell "ls -d $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId> 2>/dev/null"
+adb shell "grep -c <pkgId> $root/enables.txt"
+```
+
+要清干净（确认 TEF 里已经删掉之后）：
+
+```powershell
+adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
+```
+
+## 验收清单
+
+| 步骤 | 预期 | 不对时先看 |
+| --- | --- | --- |
+| 打包 | `dist/` 出现 zip，里面含三件套 | `tools/package-android.ps1` 的报错 |
+| 推送 | `已推送到: ...` | `adb devices` 是否只有一台 |
+| 导入 | TEF 列表出现新模组 | zip 里 `Manifest.json` 的 `parentLoader` |
+| 启动 | 日志有 `mod initialized` | `logs/<pkgId>/rustloader.log` 或 logcat |
+| 自测（可选） | `SELFTEST SUMMARY passed=N failed=0` | `python tools/triage_log.py --strict <log>` |
+| 卸载 | 目录与 enables.txt 都不再有该 ID | 上面的残留检查命令 |
+
+## 失败排查
+
+| 现象 | 常见原因 | 处理 |
+| --- | --- | --- |
+| 导入成功，游戏里没反应 | zip 内库文件名与 `rustmod.json` 的 `lib_name` 不一致 | 看 zip 里 `Resources/lib/lib*.so` |
+| 同上 | `api_version` 比加载器 ABI 新 | `rustmod.json` 改小，或升级加载器 |
+| init 失败 | 看 `rustloader.log` 最后一条 ERROR | `docs/errors.md` 的对照表 |
+| 覆盖安装没变化 | `versionCode` 没加 | 改版本号，重打包 |
+| 卸载后重装读到旧数据 | `private/<pkgId>` 还在 | 上面的清理命令 |
+
+## 自动化边界
+
+- 已自动：构建、打包、三件套校验、`adb push`、抓日志、分诊、失败截图。
+- 只能手点：TEF 里的"导入"。
+- 如果以后 TEF 提供 intent/CLI，`push-mod.ps1` 可以在 push 之后直接触发导入，这一步就能变成一条命令。

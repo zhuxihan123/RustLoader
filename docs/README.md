@@ -15,6 +15,7 @@
 | 担心以后升级要反复适配 | [compatibility.md](compatibility.md)（破坏性变更已冻结） |
 | 想改加载器或 SDK 本身 | [architecture.md](architecture.md)、[contributing.md](contributing.md) |
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
+| 装到手机 / 更新 / 卸载 | [install-flow.md](install-flow.md) |
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |
 | 一键真机测试（启动、抓日志、分诊） | 运行 `tools\device-test.bat <模组ID>`，见 [device-testing.md](device-testing.md) |
 | 让 GPT 帮忙做设计/评审 | [gpt-brief.md](gpt-brief.md)（整段复制即可） |
