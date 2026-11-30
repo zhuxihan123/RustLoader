@@ -104,6 +104,7 @@ docs/                  上手、错误、迁移、架构、贡献、真机测试
 ## 构建与打包
 
 ```powershell
+tools\status.bat                      # 看进度：现在到哪了、离正式版还差什么
 pwsh -File .\tools\check.ps1          # fmt + check + 能力表校验
 pwsh -File .\tools\build-android.ps1 -Ndk 'D:\NDK' -KernelLib 'D:\TEFKernel.dll'
 ```

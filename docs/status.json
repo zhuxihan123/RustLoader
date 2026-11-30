@@ -1,0 +1,82 @@
+{
+  "updated": "2026-11-30",
+  "goal": "让 mod 作者（包括用 AI 的人）能自己完成、自己测试一个 mod，并稳定发布",
+  "required_for_release": [
+    "sdk",
+    "docs",
+    "selftest",
+    "sim",
+    "toolchain",
+    "device-retest",
+    "install-flow",
+    "release-notes"
+  ],
+  "items": [
+    {
+      "id": "sdk",
+      "title": "SDK 地基：结构化错误 + 能力闸门",
+      "status": "done",
+      "note": "33 项能力；错误能说清“缺什么、要哪个版本”；原始层 kernel() 留给未封装能力。"
+    },
+    {
+      "id": "docs",
+      "title": "文档与能力表",
+      "status": "done",
+      "note": "quickstart / ai-authoring / errors / migration / architecture / contributing / device-testing + 自动生成的能力表。"
+    },
+    {
+      "id": "ci",
+      "title": "自动质检（格式、编译、能力表是否过期）",
+      "status": "done",
+      "note": "本地 check.ps1 与 GitHub Actions 都会跑；能力表过期会直接报错。"
+    },
+    {
+      "id": "device-retest",
+      "title": "真机复测 0.1.67 的四个武器",
+      "status": "doing",
+      "note": "链球、回旋镖、光束杖、蓄力杖已编译，真机表现未确认。发布前必须全过。"
+    },
+    {
+      "id": "selftest",
+      "title": "自测电池：mod 自己跑用例并打印 PASS/FAIL",
+      "status": "todo",
+      "note": "没有它，每次改动都要人装包、进游戏、复现、读日志。做出来后只需看最后几行。"
+    },
+    {
+      "id": "sim",
+      "title": "离线模拟器：不装手机就能测注册/回滚",
+      "status": "todo",
+      "note": "这是让 mod 作者不依赖真机开发的关键；工作量最大，但对“正式版”是硬门槛。"
+    },
+    {
+      "id": "toolchain",
+      "title": "一键工具链：新建 mod 模板、打包不用手配 NDK",
+      "status": "todo",
+      "note": "门槛问题：AI 和普通作者都装不了、也不想配 Android 工具链。"
+    },
+    {
+      "id": "install-flow",
+      "title": "安装 / 更新 / 卸载流程实测并写文档",
+      "status": "todo",
+      "note": "要验证：新版覆盖旧版、禁用后无残留、失败回滚干净。"
+    },
+    {
+      "id": "release-notes",
+      "title": "版本号统一、发布说明、仓库地址",
+      "status": "todo",
+      "note": "Cargo.toml / Info.json / README / 接力棒 的版本号要一致，发正式版前打 tag。"
+    },
+    {
+      "id": "kernel-gaps",
+      "title": "内核缺少的导出（配方注销、弹幕管理器）",
+      "status": "blocked",
+      "note": "依赖 TEFKernel 上游；当前示例遇到会安全退出并写日志，不崩游戏。"
+    },
+    {
+      "id": "multiplayer",
+      "title": "联机支持",
+      "status": "later",
+      "note": "明确后置：先单机稳定，再谈联机同步。"
+    }
+  ]
+}
