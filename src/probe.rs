@@ -714,7 +714,7 @@ unsafe fn capture_touch() {
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let entry = settings_entry(width, height);
     let touch = entry_touch(width, height);
-    let back = back_button(width, height);
+    let back = back_touch(width, height);
     let on_entry = touch.contains(x, y);
     let on_back = back.contains(x, y);
     let swallow = open || on_entry || on_back;
@@ -744,18 +744,39 @@ unsafe fn capture_touch() {
     }
 }
 
-fn back_button(width: i32, height: i32) -> Rect {
+fn panel_rect(width: i32, height: i32) -> Rect {
     let w = width * 46 / 100;
-    let h = height * 88 / 100;
-    let x = (width - w) / 2;
-    let y = height * 5 / 100;
+    // Keep the card above the settings row so the row never sits on top of the
+    // back button; the old 88% height made them overlap.
+    let h = height * 74 / 100;
+    Rect {
+        x: (width - w) / 2,
+        y: height * 5 / 100,
+        w,
+        h,
+    }
+}
+
+fn back_button(width: i32, height: i32) -> Rect {
+    let panel = panel_rect(width, height);
     let inset = (height / 55).max(2);
     let footer = height * 9 / 100;
     Rect {
-        x: x + inset,
-        y: y + h - footer - inset,
-        w: w * 30 / 100,
+        x: panel.x + inset,
+        y: panel.y + panel.h - footer - inset,
+        w: panel.w * 30 / 100,
         h: footer,
+    }
+}
+
+fn back_touch(width: i32, height: i32) -> Rect {
+    let rect = back_button(width, height);
+    let pad = touch_pad();
+    Rect {
+        x: rect.x - pad,
+        y: rect.y - pad,
+        w: rect.w + pad * 2,
+        h: rect.h + pad * 2,
     }
 }
 
@@ -827,10 +848,11 @@ unsafe fn draw_menu() {
     }
 
     // Keep the world visible around the settings card.
-    let w = width * 46 / 100;
-    let h = height * 88 / 100;
-    let x = (width - w) / 2;
-    let y = height * 5 / 100;
+    let panel = panel_rect(width, height);
+    let w = panel.w;
+    let h = panel.h;
+    let x = panel.x;
+    let y = panel.y;
     let inset = (height / 55).max(2);
     let header = height * 9 / 100;
     let footer = height * 9 / 100;
@@ -864,7 +886,7 @@ unsafe fn draw_menu() {
         w: back_w,
         h: footer,
     };
-    let inside = back.contains(mouse_x, mouse_y);
+    let inside = back_touch(width, height).contains(mouse_x, mouse_y);
     // Draw the visible frame and inset face with the same outer hit bounds.
     paint(menu.row_tex, back.x, back.y, back.w, back.h);
     if !(inside && pressed) {
