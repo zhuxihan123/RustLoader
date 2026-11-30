@@ -35,7 +35,7 @@
       "id": "device-retest",
       "title": "真机复测 0.1.67 的四个武器",
       "status": "doing",
-      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。"
+      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.83 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。"
     },
     {
       "id": "selftest",
