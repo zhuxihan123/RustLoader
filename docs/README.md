@@ -15,7 +15,7 @@
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |
 | 一键真机测试（启动、抓日志、分诊） | 运行 `tools\device-test.bat <模组ID>`，见 [device-testing.md](device-testing.md) |
 | 让 GPT 帮忙做设计/评审 | [gpt-brief.md](gpt-brief.md)（整段复制即可） |
-| 看模型之间的交接记录 | [../handoff/README.md](../handoff/README.md)（命名规则与索引） |
+| 看模型之间的交接记录 | 工作区 `D:\opencode\handoff\README.md`（仓库外，不进 git） |
 
 机器可读的能力表在 [capabilities.json](capabilities.json)，AI 可以直接读取它来决定能调用哪些 API。
 
