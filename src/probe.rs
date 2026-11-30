@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -211,6 +211,8 @@ type DrawText = unsafe extern "C" fn(Handle, Handle, f32, f32, Rgba, f32, f32, f
 
 static MENU: OnceLock<Option<Menu>> = OnceLock::new();
 static MENU_READ_LOGGED: AtomicBool = AtomicBool::new(false);
+static MENU_TRIED: AtomicBool = AtomicBool::new(false);
+static LOGS_DIR: AtomicUsize = AtomicUsize::new(0);
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -374,11 +376,17 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         return None;
     }
     trace("menu: taking native pointers");
-    let draw_rect: DrawRect = std::mem::transmute::<Handle, DrawRect>(pointer(draw_method));
-    let draw_text: DrawText = std::mem::transmute::<Handle, DrawText>(pointer(text_method));
+    let draw_ptr = pointer(draw_method);
+    trace(&format!("menu: draw pointer={:#x}", draw_ptr as usize));
+    let text_ptr = pointer(text_method);
+    trace(&format!("menu: text pointer={:#x}", text_ptr as usize));
+    let draw_rect: DrawRect = std::mem::transmute::<Handle, DrawRect>(draw_ptr);
+    let draw_text: DrawText = std::mem::transmute::<Handle, DrawText>(text_ptr);
 
     let mut pixel = [255u8, 255, 255, 255];
+    trace("menu: creating the 1x1 white texture");
     let white = create_tex(1, 1, 4, pixel.as_mut_ptr(), pixel.len());
+    trace(&format!("menu: white texture={:#x}", white as usize));
     if white.is_null() {
         trace("menu: could not create the 1x1 white texture");
         return None;
@@ -552,7 +560,15 @@ unsafe fn draw_menu() {
 }
 
 extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
-    unsafe { draw_menu() }
+    unsafe {
+        if !MENU_TRIED.swap(true, Ordering::Relaxed) {
+            let dir = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+            if !dir.is_null() {
+                let _ = MENU.set(install_menu(dir));
+            }
+        }
+        draw_menu()
+    }
 }
 
 extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
@@ -770,7 +786,10 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         None,
     );
 
-    let _ = MENU.set(install_menu(logs_dir));
+    // Textures and native method pointers are resolved lazily on the first
+    // pause-menu draw: creating a Texture2D before the GraphicsDevice exists
+    // takes the process down.
+    LOGS_DIR.store(logs_dir as usize, Ordering::Relaxed);
 
     let line = format!(
         "probe installed hooks=[{}] missing=[{}]",
