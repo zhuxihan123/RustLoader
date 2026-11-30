@@ -60,6 +60,11 @@ jobs:
       - name: relative links resolve
         run: python tools/check_links.py
 
+      - name: yaml parses (workflows / issue templates)
+        run: |
+          python -m pip install --quiet pyyaml
+          python tools/check_yaml.py
+
       - name: tool self-tests
         run: |
           for test in tools/test_*.py; do

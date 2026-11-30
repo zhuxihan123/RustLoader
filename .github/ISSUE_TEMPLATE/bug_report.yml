@@ -22,7 +22,7 @@ body:
     id: mod-manifest
     attributes:
       label: 模组清单
-      description: `rustmod.json` 的 `id` / `lib_name` / `api_version`，以及 `Info.json` 的版本
+      description: "`rustmod.json` 的 `id` / `lib_name` / `api_version`，以及 `Info.json` 的版本"
       placeholder: "id=example.my_mod, lib_name=my_mod, api_version=25, Info 0.1.0/1"
     validations:
       required: true

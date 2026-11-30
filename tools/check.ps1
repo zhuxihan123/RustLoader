@@ -50,6 +50,12 @@ try {
         throw 'a Markdown link points at a missing file (see tools/check_links.py)'
     }
 
+    & $python tools/check_yaml.py
+    if ($LASTEXITCODE -eq 1) {
+        throw 'a YAML file does not parse (see tools/check_yaml.py)'
+    }
+    if ($LASTEXITCODE -eq 2) { Write-Host 'skip yaml (pip install pyyaml)' -ForegroundColor Yellow }
+
     cargo clippy --version *> $null
     if ($LASTEXITCODE -eq 0) {
         cargo clippy --workspace --all-targets -- -D warnings

@@ -10,7 +10,7 @@
 - 已闭环：物品/武器/弹幕/ NPC / Boss / 事件 / 音效 / 城镇 NPC / 商店的注册与回调；
   ABI 协商与能力门控；失败回滚与隔离区重试；dev-scan 开发期装载；
   声明式 `mod.toml`；日志分诊工具链。
-- 未闭环的细节记在 [release-notes.md](release-notes.md) 的"已知问题"里，不藏。
+- 未闭环的细节记在 [release-notes.md](docs/release-notes.md) 的"已知问题"里，不藏。
 
 ## 近期（下一个测试版之前）
 
