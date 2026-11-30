@@ -40,8 +40,8 @@
     {
       "id": "selftest",
       "title": "自测电池：mod 自己跑用例并打印 PASS/FAIL",
-      "status": "doing",
-      "note": "SDK 已有 log_check!，triage 已认 SELFTEST，样例 examples/api-selftest 六个 case 编译通过；待真机跑一次确认后转 done。"
+      "status": "done",
+      "note": "SDK 有 log_check!、triage 认 SELFTEST；examples/api-selftest 真机跑出 passed=8 failed=0（物品/弹幕/攻击/绑定/配方全绿）。"
     },
     {
       "id": "device-test-tool",
@@ -65,8 +65,7 @@
       "id": "install-flow",
       "title": "安装 / 更新 / 卸载流程实测并写文档",
       "status": "doing",
-      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；全自动方案见 docs/proposal-dev-scan.md。"
-      "note": "要验证：新版覆盖旧版、禁用后无残留、失败回滚干净。"
+      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；dev-scan（opt-in 开发目录扫描）已真机跑通 2/2 mod(s) loaded。待验证：新版覆盖旧版、禁用后无残留、失败回滚干净。"
     },
     {
       "id": "release-notes",
