@@ -220,6 +220,14 @@ static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 /// the sprite batch belong to the world's graphics state, so everything we
 /// cached for the pause menu has to be rebuilt after the world goes away.
 static GAME_MENU_GETTER: AtomicUsize = AtomicUsize::new(0);
+/// `Terraria.Main.set_mouseLeft(bool)`: swallowing the press here is what stops
+/// the vanilla pause-menu buttons from firing while our panel is open.
+static MOUSE_LEFT_SETTER: AtomicUsize = AtomicUsize::new(0);
+static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
+static FRAME_X: AtomicI32 = AtomicI32::new(-1);
+static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
+static SWALLOW_LOGGED: AtomicBool = AtomicBool::new(false);
+static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
 unsafe impl Send for Menu {}
@@ -502,7 +510,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     trace("menu: textures ready, creating strings");
     let (label, label_root) = rooted_string("模组设置")?;
     let (title, title_root) = rooted_string("模组设置")?;
-    let (body, body_root) = rooted_string("这里以后列出已加载的模组")?;
+    let (body, body_root) = rooted_string("暂无可编辑的模组设置")?;
     let (back, back_root) = rooted_string("返回")?;
     trace("menu: resolved sprite batch, draw and text entry points");
 
@@ -528,15 +536,15 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
 }
 
 const ROW_BG: Rgba = Rgba {
-    r: 20,
-    g: 40,
-    b: 90,
+    r: 36,
+    g: 46,
+    b: 82,
     a: 235,
 };
 const ROW_TEXT: Rgba = Rgba {
-    r: 255,
-    g: 235,
-    b: 160,
+    r: 242,
+    g: 246,
+    b: 255,
     a: 255,
 };
 const WHITE: Rgba = Rgba {
@@ -546,16 +554,16 @@ const WHITE: Rgba = Rgba {
     a: 255,
 };
 const EDGE_BG: Rgba = Rgba {
-    r: 70,
-    g: 105,
-    b: 160,
+    r: 27,
+    g: 36,
+    b: 67,
     a: 240,
 };
 const PANEL_BG: Rgba = Rgba {
     r: 10,
     g: 18,
     b: 40,
-    a: 245,
+    a: 255,
 };
 
 const ICON: [&str; 16] = [
@@ -609,6 +617,7 @@ fn reset_menu(reason: &str) {
     ROW_TEX_SIZE.store(0, Ordering::Relaxed);
     PANEL_OPEN.store(false, Ordering::Relaxed);
     CLICK_DOWN.store(false, Ordering::Relaxed);
+    BACK_PRESSED.store(false, Ordering::Relaxed);
     MENU_READ_LOGGED.store(false, Ordering::Relaxed);
     if had_menu {
         emit("menu_reset", 0);
@@ -623,6 +632,100 @@ fn in_main_menu() -> bool {
     }
     let mut value = false;
     unsafe { weapon::invoke_static(getter as Handle, &mut value) }.unwrap_or(false)
+}
+
+impl Rect {
+    fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+
+fn settings_entry(width: i32, height: i32) -> Rect {
+    let w = width * 26 / 100;
+    Rect {
+        x: (width - w) / 2,
+        y: height * 76 / 100,
+        w,
+        h: height * 6 / 100,
+    }
+}
+
+unsafe fn set_mouse_left(value: bool) {
+    let setter = MOUSE_LEFT_SETTER.load(Ordering::Relaxed);
+    if setter == 0 {
+        return;
+    }
+    let Some(invoke) = weapon::patchlib_method_invoke_args else {
+        return;
+    };
+    let mut argument = value;
+    let mut args = [ptr::from_mut(&mut argument).cast()];
+    let _ = invoke(
+        setter as Handle,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        args.as_mut_ptr(),
+    );
+}
+
+/// Runs before the vanilla pause menu draws and handles its own buttons. When
+/// our UI owns the touch we hide the press from the original, otherwise tapping
+/// "保存并离开" behind our panel would still fire it.
+unsafe fn capture_touch() {
+    let guard = match MENU.lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    let Some(menu) = guard.as_ref() else {
+        return;
+    };
+    let width = read_slot_i32(menu.screen_w).unwrap_or(0);
+    let height = read_slot_i32(menu.screen_h).unwrap_or(0);
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let x = read_slot_i32(menu.mouse_x).unwrap_or(-1);
+    let y = read_slot_i32(menu.mouse_y).unwrap_or(-1);
+    let pressed = read_slot_bool(menu.mouse_left).unwrap_or(false);
+    FRAME_X.store(x, Ordering::Relaxed);
+    FRAME_Y.store(y, Ordering::Relaxed);
+    FRAME_PRESSED.store(pressed, Ordering::Relaxed);
+    if !pressed {
+        SWALLOW_LOGGED.store(false, Ordering::Relaxed);
+        return;
+    }
+    let open = PANEL_OPEN.load(Ordering::Relaxed);
+    let entry = settings_entry(width, height);
+    let swallow = open || entry.contains(x, y);
+    if !swallow {
+        return;
+    }
+    set_mouse_left(false);
+    if !SWALLOW_LOGGED.swap(true, Ordering::Relaxed) {
+        let back = back_button(width, height);
+        emit(
+            &format!(
+                "menu_press x={x} y={y} open={open} entry={},{},{}x{} back={},{},{}x{} swallowed",
+                entry.x, entry.y, entry.w, entry.h, back.x, back.y, back.w, back.h
+            ),
+            0,
+        );
+    }
+}
+
+fn back_button(width: i32, height: i32) -> Rect {
+    let w = width * 46 / 100;
+    let h = height * 88 / 100;
+    let x = (width - w) / 2;
+    let y = height * 5 / 100;
+    let inset = (height / 55).max(2);
+    let footer = height * 9 / 100;
+    Rect {
+        x: x + inset,
+        y: y + h - footer - inset,
+        w: w * 30 / 100,
+        h: footer,
+    }
 }
 
 unsafe fn draw_menu() {
@@ -647,9 +750,9 @@ unsafe fn draw_menu() {
     if width <= 0 || height <= 0 {
         return;
     }
-    let mouse_x = read_slot_i32(menu.mouse_x).unwrap_or(-1);
-    let mouse_y = read_slot_i32(menu.mouse_y).unwrap_or(-1);
-    let pressed = read_slot_bool(menu.mouse_left).unwrap_or(false);
+    let mouse_x = FRAME_X.load(Ordering::Relaxed);
+    let mouse_y = FRAME_Y.load(Ordering::Relaxed);
+    let pressed = FRAME_PRESSED.load(Ordering::Relaxed);
     let edge = pressed && !CLICK_DOWN.swap(pressed, Ordering::Relaxed);
     if !pressed {
         CLICK_DOWN.store(false, Ordering::Relaxed);
@@ -657,14 +760,7 @@ unsafe fn draw_menu() {
 
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     if !open {
-        // Seventh row, placed just under the vanilla list.
-        // Keep most of the row inside the vanilla panel: taps below the panel
-        // are treated as "clicked outside" and close the pause menu.
-        let w = width * 26 / 100;
-        let h = height * 6 / 100;
-        let x = (width - w) / 2;
-        let y = height * 76 / 100;
-        let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
+        let Rect { x, y, w, h } = settings_entry(width, height);
         let row_tex = ensure_row_tex(menu.create_tex, w, h);
         if !row_tex.is_null() {
             (menu.draw_rect)(batch, row_tex, Rect { x, y, w, h }, WHITE);
@@ -692,68 +788,84 @@ unsafe fn draw_menu() {
             0.5,
             -1,
         );
-        if edge && inside {
+        if edge && (Rect { x, y, w, h }).contains(mouse_x, mouse_y) {
             PANEL_OPEN.store(true, Ordering::Relaxed);
             emit("menu_row_clicked", 0);
         }
         return;
     }
 
-    // Our own panel: full-screen backdrop, title, hint and a back button.
-    (menu.draw_rect)(
-        batch,
-        menu.panel_tex,
-        Rect {
-            x: 0,
-            y: 0,
-            w: width,
-            h: height,
-        },
-        PANEL_BG,
-    );
-    (menu.draw_text)(
-        batch,
-        menu.title,
-        (width / 2) as f32,
-        (height * 15 / 100) as f32,
-        ROW_TEXT,
-        1.4,
-        0.5,
-        0.5,
-        -1,
-    );
-    (menu.draw_text)(
-        batch,
-        menu.body,
-        (width / 2) as f32,
-        (height * 30 / 100) as f32,
-        ROW_TEXT,
-        1.0,
-        0.5,
-        0.5,
-        -1,
-    );
-    let w = width * 30 / 100;
-    let h = height * 8 / 100;
+    // Keep the world visible around the settings card.
+    let w = width * 46 / 100;
+    let h = height * 88 / 100;
     let x = (width - w) / 2;
-    let y = height * 80 / 100;
-    let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
-    (menu.draw_rect)(batch, menu.row_tex, Rect { x, y, w, h }, WHITE);
-    (menu.draw_text)(
-        batch,
+    let y = height * 5 / 100;
+    let inset = (height / 55).max(2);
+    let header = height * 9 / 100;
+    let footer = height * 9 / 100;
+    let paint = |texture, x, y, w, h| {
+        (menu.draw_rect)(batch, texture, Rect { x, y, w, h }, WHITE);
+    };
+    let text = |label, x, y, scale, anchor| {
+        (menu.draw_text)(
+            batch, label, x as f32, y as f32, ROW_TEXT, scale, anchor, 0.5, -1,
+        );
+    };
+
+    paint(menu.row_tex, x, y, w, h);
+    paint(menu.panel_tex, x + 3, y + 3, w - 6, h - 6);
+    let heading_w = w * 54 / 100;
+    let heading_x = x + (w - heading_w) / 2;
+    paint(menu.row_tex, heading_x, y - inset, heading_w, header);
+    text(menu.title, x + w / 2, y - inset + header / 2, 1.2, 0.5);
+
+    let content_y = y + header + inset;
+    paint(menu.row_tex, x + inset, content_y, w - inset * 2, header);
+    text(menu.body, x + inset * 2, content_y + header / 2, 0.9, 0.0);
+
+    let footer_y = y + h - footer - inset;
+    let back_x = x + inset;
+    let back_w = w * 30 / 100;
+    paint(menu.row_tex, x + inset, footer_y - inset, w - inset * 2, 2);
+    let back = Rect {
+        x: back_x,
+        y: footer_y,
+        w: back_w,
+        h: footer,
+    };
+    let inside = back.contains(mouse_x, mouse_y);
+    // Draw the visible frame and inset face with the same outer hit bounds.
+    paint(menu.row_tex, back.x, back.y, back.w, back.h);
+    if !(inside && pressed) {
+        paint(
+            menu.panel_tex,
+            back.x + 3,
+            back.y + 3,
+            back.w - 6,
+            back.h - 7,
+        );
+    }
+    text(
         menu.back,
-        (x + w / 2) as f32,
-        (y + h / 2) as f32,
-        ROW_TEXT,
+        back_x + back_w / 2,
+        footer_y + footer / 2,
         1.0,
         0.5,
-        0.5,
-        -1,
     );
     if edge && inside {
+        BACK_PRESSED.store(true, Ordering::Relaxed);
+    }
+    if !pressed && BACK_PRESSED.swap(false, Ordering::Relaxed) && inside {
         PANEL_OPEN.store(false, Ordering::Relaxed);
         emit("menu_back_clicked", 0);
     }
+}
+
+extern "C" fn on_pause_menu_pre(_: Handle, _: *mut Handle, _: *const c_void, _: Handle) -> bool {
+    unsafe {
+        capture_touch();
+    }
+    false
 }
 
 extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
@@ -983,7 +1095,7 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         pause_menu,
         c"Draw",
         0,
-        on_settings_draw,
+        on_pause_menu_pre,
         Some(on_pause_menu_post),
     );
     try_hook(
@@ -1004,6 +1116,12 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         let method = getter(main, c"get_gameMenu".as_ptr(), 0, ptr::null());
         if !method.is_null() {
             GAME_MENU_GETTER.store(method as usize, Ordering::Relaxed);
+        }
+    }
+    if let Some(by_count) = weapon::patchlib_type_get_method_by_param_count {
+        let method = by_count(main, c"set_mouseLeft".as_ptr(), 1);
+        if !method.is_null() {
+            MOUSE_LEFT_SETTER.store(method as usize, Ordering::Relaxed);
         }
     }
 
