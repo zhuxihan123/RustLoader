@@ -65,7 +65,7 @@
       "id": "install-flow",
       "title": "安装 / 更新 / 卸载流程实测并写文档",
       "status": "doing",
-      "note": "tools/push-mod.ps1（校验三件套 + adb push）与 docs/install-flow.md 已就绪；TEF 导入需手点，剩一次真机手动导入验证。"
+      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；全自动方案见 docs/proposal-dev-scan.md。"
       "note": "要验证：新版覆盖旧版、禁用后无残留、失败回滚干净。"
     },
     {

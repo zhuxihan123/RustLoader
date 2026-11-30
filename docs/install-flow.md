@@ -66,6 +66,21 @@ adb shell "grep -c <pkgId> $root/enables.txt"
 adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
 ```
 
+## 实测：手动放文件不会加载（2026-11-30）
+
+把 `libapi_selftest.android.arm64.so` 放进 `private/<id>/lib/`、把描述文件放进 `mod/<id>`、
+再把 `<id>` 追加进 `enables.txt`，启动游戏后：这个 mod **没有日志、没有 SELFTEST 输出**，
+加载器完全没碰它。清理后重测，行为一致。
+
+原因：TEFKernel 从 TEF 的 `db/data.bin`（protobuf）读出"要加载哪些 mod"的清单，
+再逐个把 `path`（`mod/<id>` 描述文件）、`private_dir` 传给加载器。加载器只打开清单里的项，
+不扫描目录。所以：
+
+- 安装 = 让 TEF 导入 zip 并写 db；
+- `enables.txt` 只决定"启用/禁用"，不是安装清单；
+- 想全自动安装，要么改 TEF 的 db（不碰），要么让加载器支持 opt-in 的开发目录扫描
+  （见 `docs/proposal-dev-scan.md`）。
+
 ## 验收清单
 
 | 步骤 | 预期 | 不对时先看 |
