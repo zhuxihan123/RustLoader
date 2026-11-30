@@ -72,11 +72,8 @@ fn init(context: &Context<'_>) -> InitResult {
         },
         on_use: None,
     })?;
-    context.bind_item_projectile(
-        KNIFE,
-        KNIFE_BOLT,
-        rustloader_sdk::ProjectileTrigger::NormalUse,
-    )?;
+    // 注意顺序：set_item_attack 必须先于 bind_item_projectile——
+    // bind 会读取 entry.attack（src/player_projectile.rs:683），还没 set 时返回 -2。
     context.set_item_attack(
         KNIFE,
         ItemAttack {
@@ -88,6 +85,11 @@ fn init(context: &Context<'_>) -> InitResult {
             no_contact_damage: true,
             ..Default::default()
         },
+    )?;
+    context.bind_item_projectile(
+        KNIFE,
+        KNIFE_BOLT,
+        rustloader_sdk::ProjectileTrigger::NormalUse,
     )?;
     context.add_item_recipe(
         KNIFE,
