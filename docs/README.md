@@ -6,7 +6,8 @@
 | 你想做的事 | 先读 |
 | --- | --- |
 | 第一次写一个能加载的 mod | [quickstart.md](quickstart.md) |
-| 让 AI 改动/扩展一个 mod | [ai-authoring.md](ai-authoring.md) |
+| 手写 Rust：行为、回调、弹幕 | [handwriting.md](handwriting.md) |
+| 让 AI 改动/扩展一个 mod | [ai-authoring.md](ai-authoring.md)；AI 的第一站是 [../AGENTS.md](../AGENTS.md) |
 | 只写数据做 mod，不碰 Rust（`mod.toml`） | [declarative-toml.md](declarative-toml.md) |
 | 查某个能力需要哪个内核/加载器版本 | [capabilities.md](capabilities.md)（自动生成） |
 | 运行时报错看不懂 | [errors.md](errors.md) |
