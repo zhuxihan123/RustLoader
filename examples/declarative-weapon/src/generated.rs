@@ -11,7 +11,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         tooltip: Some(c"由 mod.toml 生成，不需要手写 Rust。"),
         width: 16,
         height: 16,
-        rgba: include_bytes!("../assets/generated/example_demo_crystal_bow.rgba"),
+        rgba: include_bytes!("../assets/generated/item/example_demo_crystal_bow.rgba"),
         options: rustloader_sdk::ItemOptions {
             max_stack: 1,
             value: 5000,
@@ -27,7 +27,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         tooltip: Some(c"合成水晶弓的材料。"),
         width: 16,
         height: 16,
-        rgba: include_bytes!("../assets/generated/example_demo_crystal_dust.rgba"),
+        rgba: include_bytes!("../assets/generated/item/example_demo_crystal_dust.rgba"),
         options: rustloader_sdk::ItemOptions {
             max_stack: 999,
             value: 50,
@@ -40,7 +40,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         c"crystal_shard",
         8,
         8,
-        include_bytes!("../assets/generated/example_demo_crystal_shard.rgba"),
+        include_bytes!("../assets/generated/projectile/example_demo_crystal_shard.rgba"),
         rustloader_sdk::ProjectileOptions {
             behavior: rustloader_sdk::ProjectileBehavior::Custom,
             lifetime: 120,

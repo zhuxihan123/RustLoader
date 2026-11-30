@@ -277,6 +277,7 @@ class Builder:
         self.projectiles: dict[str, dict] = {}
         self.recipes: list[dict] = []
         self.assets: dict[str, tuple[Path, bytes]] = {}
+        self.asset_labels: dict[str, str] = {}
 
     # ---------- 校验 ----------
 
@@ -518,7 +519,7 @@ class Builder:
         for item_id, item in self.items.items():
             sprite = item.get("sprite")
             if isinstance(sprite, str) and sprite:
-                self._asset(item_id, sprite, f"item[{item_id}].sprite")
+                self._asset(item_id, sprite, f"item[{item_id}].sprite", "item", item)
             weapon = item.get("_weapon")
             if not weapon:
                 continue
@@ -540,7 +541,9 @@ class Builder:
         for projectile_id, projectile in self.projectiles.items():
             sprite = projectile.get("sprite")
             if isinstance(sprite, str) and sprite:
-                self._asset(projectile_id, sprite, f"projectile[{projectile_id}].sprite")
+                self._asset(
+                    projectile_id, sprite, f"projectile[{projectile_id}].sprite", "projectile", projectile
+                )
 
         for index, recipe in enumerate(self.recipes):
             path = f"recipe[{index}]"
@@ -566,7 +569,7 @@ class Builder:
                 elif name not in self.items:
                     self.report.add(1, f"{path}.ingredient[{index2}].item", f"找不到本包物品 {name!r}")
 
-    def _asset(self, owner: str, relative: str, path: str) -> None:
+    def _asset(self, owner: str, relative: str, path: str, kind: str, record: dict) -> None:
         sprite = Path(relative)
         if sprite.is_absolute() or ".." in sprite.parts:
             self.report.add(1, path, "路径必须是包内相对路径，且不能包含 ..")
@@ -583,13 +586,22 @@ class Builder:
         if width <= 0 or height <= 0 or len(rgba) != width * height * 4:
             self.report.add(1, path, "PNG 尺寸与像素数据不一致")
             return
-        target = f"assets/generated/{slug(owner)}.rgba"
+        # 物品和弹幕可以合法地同名，所以产物路径必须带内容类别：
+        # 只按 slug(owner) 命名会让后写入的贴图悄悄覆盖前一个。
+        target = f"assets/generated/{kind}/{slug(owner)}.rgba"
+        if target in self.assets:
+            other = self.asset_labels.get(target, "?")
+            self.report.add(
+                1,
+                path,
+                f"生成路径冲突: {kind} {owner!r} 与 {other} 都落到 {target}；请改其中一个 ID",
+            )
+            return
         self.assets[target] = (sprite, rgba)
-        record = self.items.get(owner) or self.projectiles.get(owner)
-        if record is not None:
-            record["_rgba"] = target
-            record["_width"] = width
-            record["_height"] = height
+        self.asset_labels[target] = f"{kind} {owner!r}"
+        record["_rgba"] = target
+        record["_width"] = width
+        record["_height"] = height
 
     # ---------- 生成 ----------
 

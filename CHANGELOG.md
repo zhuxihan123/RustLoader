@@ -33,8 +33,20 @@
 - **销毁理由打点**：所有加载器主动销毁弹幕的地方都会先写
   `Flail/Boomerang/Beam/Minion/Charge kill: id=<identity> slot=<slot> timeLeft=<n> reason=<原因>`，
   `on_kill` 也与 `id/slot` 对齐，能分清是引擎杀的还是加载器杀的。
+- **0.1.78**：多发发射缺少 `NewProjectile` / `GetProjectileSource_Item` 时直接跳过并写
+  `burst: NewProjectile/GetProjectileSource_Item missing`，不再带着空 source 调用
+  （那会让游戏内部崩）。
 
 ### 修复
+- **初始化失败会清干净注册项（0.1.78）**：`dev_scan` 与 `init_mod` 现在共用同一条
+  回滚路径（`rollback()`：配方 → 物品/武器 → 弹幕 → NPC → 音效 → 世界事件），
+  开发路径不再把带回调的物品留在注册表里。若内核拒绝注销某些条目，日志会写明
+  类别（`cleanup incomplete (items/npcs)`），原生库保留在隔离区、下一轮加载时
+  只重试注销；同一 ID 在清理完成前会被拒绝再次 `load_mod`，避免旧注册项上叠加新的。
+- **`modc` 物品与弹幕同名时漏生成弹幕（0.1.78）**：贴图产物以前只按 ID 命名并优先
+  写回物品记录，两者同名时弹幕悄悄丢掉 `register_projectile`。现在产物按
+  `assets/generated/<item|projectile>/` 分目录，宽高与像素写回各自的记录；
+  同一类别里两个 ID 落到同一文件名会直接报错并给出两个原始 ID，不再静默覆盖。
 - **链球（Flail）行为对齐原版 `AI_015_Flails`**：扔出后飞满 10 帧或到达射程会
   自己收回（之前会一直飞出去不回来）；飞行中再按住使用键会悬挂、受重力下坠；
   从悬挂状态松手会快速抽回。日志会打印 `Flail released` / `Flail held` /

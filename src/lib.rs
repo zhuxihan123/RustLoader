@@ -92,10 +92,13 @@ struct Config {
 }
 
 struct LoadedMod {
-    _library: Library,
+    /// 注销未完成时会被取走交给隔离区，避免 .so 在回调仍被引用时卸载。
+    _library: Option<Library>,
     init: Init,
     cleanup: Cleanup,
     initialized: bool,
+    /// 初始化失败且注销未完成：cleanup 已经跑过，下次只重试注销。
+    cleanup_pending: bool,
     _strings: [CString; 4],
     context: RawContextV25,
     info: MultiplayerInfo,
@@ -106,6 +109,72 @@ struct LoadedMod {
 unsafe impl Send for LoadedMod {}
 
 type Mods = HashMap<Vec<u8>, Box<LoadedMod>>;
+
+/// 初始化失败但内核拒绝注销时，这里保存还没被释放的原生库。
+/// 注册表里仍有指向它内部函数的条目，卸载 .so 会把它们变成野指针。
+struct QuarantinedLib {
+    id: Vec<u8>,
+    /// 只为延长原生库生命周期而持有；注销成功后才随条目一起释放。
+    _library: Library,
+}
+
+fn quarantined_libs() -> &'static Mutex<Vec<QuarantinedLib>> {
+    static QUARANTINE: OnceLock<Mutex<Vec<QuarantinedLib>>> = OnceLock::new();
+    QUARANTINE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// 初始化失败后的统一回滚：注销该 owner 注册过的全部内容。
+/// 开发扫描与普通加载必须共用同一条路径，否则开发路径会把物品/弹幕/NPC/音效/
+/// 事件留在注册表里，而它们挂着的是马上要被卸载的 .so 里的回调。
+/// 返回没能清干净的类别；非空表示内核拒绝注销，调用方必须让库继续驻留。
+unsafe fn rollback(id: &CStr, logs: *const c_char) -> Vec<&'static str> {
+    let mut failed = Vec::new();
+    // 先撤配方：它们只引用物品 ID，不参与回调。
+    recipes::remove(id);
+    // 物品条目里存着攻击与弹幕绑定，先撤物品等于先解除绑定再撤弹幕；
+    // items::remove 内部已经按这个依赖顺序处理。
+    if !items::remove(id) {
+        failed.push("items");
+    }
+    if !weapon::remove(id) {
+        failed.push("weapons");
+    }
+    if !npc::remove(id) {
+        failed.push("npcs");
+    }
+    audio::remove(id);
+    npc::world_event::remove(id);
+    if !failed.is_empty() && !logs.is_null() {
+        let message = format!(
+            "rollback: kernel refused to unregister {} for {}",
+            failed.join("/"),
+            id.to_string_lossy()
+        );
+        write_log(logs, 2, message.as_ptr(), message.len());
+    }
+    failed
+}
+
+/// 重试隔离区里的注销；只有确认清干净才释放原生库。
+unsafe fn retry_quarantined() {
+    let owners: Vec<Vec<u8>> = quarantined_libs()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    for owner in owners {
+        let Ok(id) = CString::new(owner.clone()) else {
+            continue;
+        };
+        if rollback(&id, std::ptr::null()).is_empty() {
+            quarantined_libs()
+                .lock()
+                .unwrap()
+                .retain(|entry| entry.id != owner);
+        }
+    }
+}
 
 fn mods() -> &'static Mutex<Mods> {
     static MODS: OnceLock<Mutex<Mods>> = OnceLock::new();
@@ -343,7 +412,16 @@ unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
                 } else {
                     drop(pending);
                     (module.cleanup)(std::ptr::from_ref(&module.context).cast());
-                    fail(&format!("dev-scan: init failed for {id}"));
+                    if rollback(&cid, logs_c.as_ptr()).is_empty() {
+                        fail(&format!("dev-scan: init failed for {id}"));
+                    } else {
+                        // 注销没完成：模块离开作用域时 Drop 会把库交给隔离区，
+                        // 已经注册的回调不会指向被卸载的代码。
+                        module.cleanup_pending = true;
+                        fail(&format!(
+                            "dev-scan: init failed for {id}; cleanup incomplete, module kept loaded"
+                        ));
+                    }
                 }
             }
             Err(code) => fail(&format!("dev-scan: open failed for {id} (code {code})")),
@@ -409,10 +487,11 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
             INVALID
         })?;
     Ok(LoadedMod {
-        _library: library,
+        _library: Some(library),
         init,
         cleanup,
         initialized: false,
+        cleanup_pending: false,
         context: RawContextV25 {
             base: RawContextV24 {
             base: RawContextV23 {
@@ -536,7 +615,33 @@ unsafe fn operate(
 unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |manifest, id, mods| {
         log_boot(manifest);
-        if !mods.contains_key(id.to_bytes()) {
+        retry_quarantined();
+        let owner = id.to_bytes();
+        if quarantined_libs()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == owner)
+        {
+            // 上次清理没完成：这时候再 init 会在旧注册项上叠加新注册项。
+            if !manifest.logs_dir.is_null() {
+                let message = format!(
+                    "load_mod refused for {}: previous cleanup incomplete",
+                    id.to_string_lossy()
+                );
+                write_log(manifest.logs_dir, 2, message.as_ptr(), message.len());
+            }
+            return Err(ERROR);
+        }
+        // 之前 init 失败、注销没做完的模块：只重试注销，不重复 init/cleanup。
+        for module in mods.values_mut() {
+            if module.cleanup_pending
+                && rollback(&module._strings[0], module._strings[2].as_ptr()).is_empty()
+            {
+                module.cleanup_pending = false;
+            }
+        }
+        if !mods.contains_key(owner) {
             let module = open_mod(manifest, id).map_err(|code| {
                 if let Ok(directory) = path_text(manifest.private_dir) {
                     if let Ok(logs) = CString::new(
@@ -568,11 +673,23 @@ unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
             let pending = recipes::begin(id);
             if (module.init)(std::ptr::from_ref(&module.context).cast()) != OK {
                 (module.cleanup)(std::ptr::from_ref(&module.context).cast());
-                items::remove(id);
-                weapon::remove(id);
-                npc::remove(id);
-                audio::remove(id);
-                npc::world_event::remove(id);
+                let failed = rollback(id, module._strings[2].as_ptr());
+                if !failed.is_empty() {
+                    // 模块仍留在 mods 里，库不会卸载；把"清理未完成"记下来，
+                    // 下次加载/卸载时只重试注销，不再跑 init 或 cleanup。
+                    module.cleanup_pending = true;
+                    let message = format!(
+                        "init failed for {}; cleanup incomplete ({}), module kept loaded",
+                        id.to_string_lossy(),
+                        failed.join("/")
+                    );
+                    write_log(
+                        module._strings[2].as_ptr(),
+                        2,
+                        message.as_ptr(),
+                        message.len(),
+                    );
+                }
                 return Err(ERROR);
             }
             pending.commit();
@@ -590,12 +707,23 @@ impl Drop for LoadedMod {
             audio::remove(&self._strings[0]);
             npc::world_event::remove(&self._strings[0]);
         }
+        if self.cleanup_pending {
+            // 内核拒绝注销：注册表里还有指向这个库的条目，卸载 .so 会让它们
+            // 变成野指针。把库交给隔离区，下次加载时重试注销。
+            if let Some(library) = self._library.take() {
+                quarantined_libs().lock().unwrap().push(QuarantinedLib {
+                    id: self._strings[0].as_bytes().to_vec(),
+                    _library: library,
+                });
+            }
+        }
     }
 }
 
 unsafe extern "C" fn unload_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |_, id, mods| {
-        if !items::remove(id) || !npc::remove(id) || !weapon::remove(id) {
+        // init 失败时 cleanup 已经跑过一次，这里只重试注销。
+        if !rollback(id, std::ptr::null()).is_empty() {
             return Err(ERROR);
         }
         mods.remove(id.to_bytes()).ok_or(MISSING)?;
@@ -626,8 +754,10 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
         return ERROR;
     };
     if mods.keys().any(|id| {
-        let id = CString::new(id.as_slice()).unwrap();
-        !items::remove(&id) || !npc::remove(&id) || !weapon::remove(&id)
+        let Ok(id) = CString::new(id.as_slice()) else {
+            return true;
+        };
+        !unsafe { rollback(&id, std::ptr::null()) }.is_empty()
     }) {
         return ERROR;
     }

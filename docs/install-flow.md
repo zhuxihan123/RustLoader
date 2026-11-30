@@ -143,6 +143,18 @@ adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
 - TEF 已启用的同 ID 会跳过，不会加载两次；
 - 不写 TEF 的 db，TEF 管理器里也不会显示这些包；
 - 开关文件不存在时，行为和普通安装完全一致；
-- 已知限制：不读 TEF 的 db，无法区分"被 TEF 禁用的旧包"与"从未导入的新包"。
-  若把已被 TEF 禁用的包 ID 留在 `dev-scan` 清单里，它会被重新加载——规避办法是
-  禁用某包时把它也从清单里删掉。
+- 开发包初始化失败时会走与普通加载相同的回滚（注销物品/弹幕/NPC/音效/事件）；
+  如果内核拒绝注销，日志写 `cleanup incomplete (<类别>)`，原生库保留、下一轮只
+  重试注销，同一个 ID 在清理完成前不会被再次加载；
+- 已知限制（明确不承诺）：不读 TEF 的 db，无法区分"被 TEF 禁用的旧包"与
+  "从未导入的新包"。若把已被 TEF 禁用的包 ID 留在 `dev-scan` 清单里，它会被
+  重新加载——规避办法是禁用某包时把它也从清单里删掉，开发包用独立 ID。
+
+四类真机记录（`docs/status.json` 的 `install-flow` 也按这四种情况看）：
+
+| 情况 | 预期 |
+| --- | --- |
+| 关闭开关 | 开发包不初始化；日志只有 `rustloader ... starting` |
+| 只有开发包 | 初始化一次，`dev-scan: 1/1 mod(s) loaded` |
+| TEF 已启用同 ID | 不重复初始化（`mods.contains_key` 跳过） |
+| TEF 已禁用同 ID | 仍会被 dev-scan 加载——已知限制，不当成"禁用保护" |

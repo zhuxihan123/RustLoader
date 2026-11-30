@@ -249,7 +249,15 @@ unsafe fn burst_spawn(
         return;
     };
     let mut source: Handle = ptr::null_mut();
-    if game.source_item != 0 {
+    if game.source_item == 0 || game.spawn == 0 {
+        // 少一个都不补发：source 为空时 NewProjectile 可能直接炸在游戏里。
+        report(
+            owner_name,
+            b"burst: NewProjectile/GetProjectileSource_Item missing",
+        );
+        return;
+    }
+    {
         let mut argument: Handle = item;
         let mut source_args = [ptr::from_mut(&mut argument).cast()];
         let ok = weapon::patchlib_method_invoke_args.unwrap()(
