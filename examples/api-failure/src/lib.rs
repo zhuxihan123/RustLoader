@@ -11,7 +11,7 @@
 
 use rustloader_sdk::{
     export_mod, Context, InitResult, ItemAttack, ItemIngredient, ItemOptions, ItemSpec, Level,
-    ProjectileOptions, ProjectileTrigger,
+    ProjectileFrame, ProjectileHit, ProjectileOptions, ProjectileTrigger,
 };
 
 fn init(context: &Context<'_>) -> InitResult {
@@ -27,7 +27,19 @@ fn init(context: &Context<'_>) -> InitResult {
         options: ItemOptions::default(),
         on_use: None,
     })?;
-    context.register_projectile(c"failure_shard", 2, 2, &rgba, ProjectileOptions::default())?;
+    // 弹幕挂真正的 .so 内回调：注销失败时这些指针会指向马上要卸载的代码，
+    // 正是这条测试要覆盖的风险。
+    context.register_projectile(
+        c"failure_shard",
+        2,
+        2,
+        &rgba,
+        ProjectileOptions {
+            on_tick: Some(probe_tick),
+            on_hit: Some(probe_hit),
+            ..Default::default()
+        },
+    )?;
     context.set_item_attack(
         c"failure_probe",
         ItemAttack {
@@ -52,6 +64,12 @@ fn init(context: &Context<'_>) -> InitResult {
     );
     Err("EXPECTED TEST FAILURE: rollback probe item, projectile and recipe".into())
 }
+
+extern "C" fn probe_tick(frame: &mut ProjectileFrame) {
+    frame.velocity_y += 0.01;
+}
+
+extern "C" fn probe_hit(_hit: &mut ProjectileHit) {}
 
 fn cleanup(context: &Context<'_>) {
     context.log(

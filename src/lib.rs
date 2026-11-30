@@ -123,6 +123,16 @@ fn quarantined_libs() -> &'static Mutex<Vec<QuarantinedLib>> {
     QUARANTINE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// 同一个 owner 还有隔离中的库时，两条加载入口都必须拒绝它：
+/// 否则开发扫描清单里重复的一行会重新 open/init，在旧注册项上叠一层新的。
+fn quarantined_contains(id: &[u8]) -> bool {
+    quarantined_libs()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|entry| entry.id == id)
+}
+
 /// 初始化失败后的统一回滚：注销该 owner 注册过的全部内容。
 /// 开发扫描与普通加载必须共用同一条路径，否则开发路径会把物品/弹幕/NPC/音效/
 /// 事件留在注册表里，而它们挂着的是马上要被卸载的 .so 里的回调。
@@ -369,12 +379,16 @@ unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
     };
     let mut loaded = 0usize;
     let mut attempted = 0usize;
+    // 清单里同一个 ID 写两行时第二行不能重新加载：第一次失败且注销未完成时
+    // 库已经进了隔离区，必须等它清完才允许再加载。
+    let mut seen: Vec<&str> = Vec::new();
     for line in list.lines() {
         let id = line.trim();
-        if id.is_empty() || id.starts_with('#') || !dev_id_allowed(id) {
+        if id.is_empty() || id.starts_with('#') || !dev_id_allowed(id) || seen.contains(&id) {
             continue;
         }
-        if mods.contains_key(id.as_bytes()) {
+        seen.push(id);
+        if mods.contains_key(id.as_bytes()) || quarantined_contains(id.as_bytes()) {
             continue;
         }
         let Ok(cid) = CString::new(id) else {
@@ -617,12 +631,7 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
         log_boot(manifest);
         retry_quarantined();
         let owner = id.to_bytes();
-        if quarantined_libs()
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|entry| entry.id == owner)
-        {
+        if quarantined_contains(owner) {
             // 上次清理没完成：这时候再 init 会在旧注册项上叠加新注册项。
             if !manifest.logs_dir.is_null() {
                 let message = format!(
@@ -669,6 +678,15 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
 unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |_manifest, id, mods| {
         let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
+        if module.cleanup_pending {
+            // 上一次初始化失败且注销没做完。内核可能不经 load_mod 再次调用
+            // init_mod：这里只重试注销，绝不重复 init，也不再调用 cleanup
+            // （cleanup 在失败分支里已经跑过一次，重复调用会 double-free）。
+            if rollback(id, module._strings[2].as_ptr()).is_empty() {
+                module.cleanup_pending = false;
+            }
+            return Err(ERROR);
+        }
         if !module.initialized {
             let pending = recipes::begin(id);
             if (module.init)(std::ptr::from_ref(&module.context).cast()) != OK {
@@ -753,6 +771,12 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
     let Ok(mut mods) = mods().try_lock() else {
         return ERROR;
     };
+    // 隔离区里还压着上次注销失败的库：先重试，清不掉就不能宣称清理成功，
+    // 否则残留条目引用的既有模组函数，也可能有加载器自己的 trampoline。
+    unsafe { retry_quarantined() };
+    if !quarantined_libs().lock().unwrap().is_empty() {
+        return ERROR;
+    }
     if mods.keys().any(|id| {
         let Ok(id) = CString::new(id.as_slice()) else {
             return true;
@@ -778,8 +802,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: b"zhuxihan123.rustloader\0".as_ptr().cast(),
-        version_code: 67,
-        version: b"0.1.67\0".as_ptr().cast(),
+        version_code: 79,
+        version: b"0.1.79\0".as_ptr().cast(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

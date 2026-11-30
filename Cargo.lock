@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "api-failure"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -88,6 +88,13 @@ dependencies = [
 
 [[package]]
 name = "api-recipe"
+version = "0.1.0"
+dependencies = [
+ "rustloader-sdk",
+]
+
+[[package]]
+name = "api-rollback-check"
 version = "0.1.0"
 dependencies = [
  "rustloader-sdk",
@@ -190,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "rustloader"
-version = "0.1.78"
+version = "0.1.79"
 dependencies = [
  "libloading",
  "rustloader-sdk",

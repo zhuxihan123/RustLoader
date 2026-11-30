@@ -33,6 +33,17 @@ def abi_version() -> int | None:
     return int(match.group(1)) if match else None
 
 
+def loader_info() -> tuple[int | None, str | None]:
+    """内核 loader_info 返回的版本：TEF 和第三方工具看到的是这两个值。"""
+    text = read(ROOT / "src/lib.rs")
+    code = re.search(r"version_code:\s*(\d+),", text)
+    version = re.search(r'version:\s*b"([^"\\]+)\\0"', text)
+    return (
+        int(code.group(1)) if code else None,
+        version.group(1) if version else None,
+    )
+
+
 def check_pair(label: str, left: str | None, right: str | None) -> None:
     if left != right:
         problems.append(f"{label}: {left} != {right}")
@@ -45,6 +56,20 @@ def main() -> int:
 
     info = json.loads(read(ROOT / "Info.json"))
     check_pair("loader version (Cargo.toml vs Info.json)", cargo_version(ROOT / "Cargo.toml"), info.get("version"))
+
+    native_code, native_version = loader_info()
+    if native_version is None:
+        problems.append("src/lib.rs: 找不到 loader_info 的 version 字面量")
+    else:
+        check_pair("loader_info version vs Cargo.toml", native_version, cargo_version(ROOT / "Cargo.toml"))
+    if native_code is None:
+        problems.append("src/lib.rs: 找不到 loader_info 的 version_code")
+    else:
+        check_pair(
+            "loader_info version_code vs Info.json versionCode",
+            native_code,
+            info.get("versionCode"),
+        )
 
     readme = read(ROOT / "README.md")
     match = re.search(r"\|\s*Loader 版本\s*\|\s*([0-9.]+)\s*\|", readme)

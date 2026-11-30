@@ -1,6 +1,6 @@
 [package]
 name = "rustloader"
-version = "0.1.78"
+version = "0.1.79"
 edition = "2021"
 authors = ["zhuxihan123"]
 license = "MIT"
@@ -22,6 +22,7 @@ members = [
     "examples/api-lifecycle",
     "examples/api-recipe",
     "examples/api-failure",
+    "examples/api-rollback-check",
     "examples/api-npc",
     "examples/api-boss",
     "examples/api-town",
