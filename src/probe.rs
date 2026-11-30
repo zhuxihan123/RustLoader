@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -226,7 +226,7 @@ static MOUSE_LEFT_SETTER: AtomicUsize = AtomicUsize::new(0);
 static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
 static FRAME_X: AtomicI32 = AtomicI32::new(-1);
 static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
-static SWALLOW_LOGGED: AtomicBool = AtomicBool::new(false);
+static PRESS_COUNT: AtomicU32 = AtomicU32::new(0);
 static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -617,11 +617,22 @@ struct Ui {
 }
 
 fn panel_rect(width: i32, height: i32) -> Rect {
+    let w = width * 82 / 100;
+    let h = height * 86 / 100;
     Rect {
-        x: width / 27,
-        y: height / 18,
-        w: width * 73 / 100,
-        h: height * 78 / 100,
+        x: (width - w) / 2,
+        y: (height - h) / 2,
+        w,
+        h,
+    }
+}
+
+fn back_rect(panel: Rect) -> Rect {
+    Rect {
+        x: panel.x + 12,
+        y: panel.y + 8,
+        w: 132,
+        h: 38,
     }
 }
 
@@ -835,10 +846,10 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     }
 
     trace("menu: textures ready, creating strings");
-    let (label, label_root) = rooted_string("模组设置")?;
-    let (title, title_root) = rooted_string("模组设置")?;
-    let (body, body_root) = rooted_string("还没有模组声明设置项")?;
-    let (back, back_root) = rooted_string("返回")?;
+    let (_label, label_root) = rooted_string("模组设置")?;
+    let (_title, title_root) = rooted_string("模组设置")?;
+    let (_body, body_root) = rooted_string("还没有模组声明设置项")?;
+    let (_back, back_root) = rooted_string("返回")?;
     let mods = config_mods(logs_dir);
     trace(&format!("menu: config mods={}", mods.len()));
 
@@ -1052,13 +1063,7 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
     let panel = panel_rect(width, height);
     let content = content_rect(panel);
     let row_h = row_height(panel);
-    let back_area = Rect {
-        x: panel.x + 10,
-        y: panel.y + 8,
-        w: 92,
-        h: 30,
-    };
-    if back_area.contains(x, y) {
+    if back_rect(panel).contains(x, y) {
         return Some(Hit::Back);
     }
     if !content.contains(x, y) {
@@ -1250,6 +1255,30 @@ unsafe fn capture_touch() {
 
     if edge {
         let hit = hit_test(menu, x, y);
+        let press_count = PRESS_COUNT.fetch_add(1, Ordering::Relaxed);
+        if press_count < 20 {
+            trace_line(&format!(
+                "press x={x} y={y} panel={} {} {} {} back={} {} {} {} hit={}",
+                panel.x,
+                panel.y,
+                panel.w,
+                panel.h,
+                back_rect(panel).x,
+                back_rect(panel).y,
+                back_rect(panel).w,
+                back_rect(panel).h,
+                match hit {
+                    Some(Hit::Back) => "back",
+                    Some(Hit::ModRow(_)) => "mod",
+                    Some(Hit::Toggle(_)) => "toggle",
+                    Some(Hit::Cycle(_, _)) => "cycle",
+                    Some(Hit::Step(_, _)) => "step",
+                    Some(Hit::Slider(_)) => "slider",
+                    Some(Hit::Value(_)) => "value",
+                    None => "none",
+                }
+            ));
+        }
         menu.ui.press_pos = Some((x, y));
         menu.ui.press_hit = hit;
         menu.ui.dragging = false;
@@ -1520,12 +1549,7 @@ unsafe fn draw_menu() {
             .unwrap_or_default(),
     };
     let heading = cached_text(menu, &heading);
-    let back_area = Rect {
-        x: panel.x + 10,
-        y: panel.y + 8,
-        w: 92,
-        h: 30,
-    };
+    let back_area = back_rect(panel);
     let back_text = text_handle(
         menu,
         if screen == Screen::Mods {
@@ -1758,10 +1782,12 @@ unsafe fn draw_menu() {
     if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
         trace_line("draw: content done");
     }
-    if total > content.h {
-        let (track, thumb) = scroll_thumb(panel, total, content.h, scroll);
+    {
+        let (track, thumb) = scroll_thumb(panel, total.max(content.h), content.h, scroll);
         paint(menu.track_tex, track.x, track.y, track.w, track.h);
-        paint(menu.fill_tex, thumb.x, thumb.y, thumb.w, thumb.h);
+        if total > content.h {
+            paint(menu.fill_tex, thumb.x, thumb.y, thumb.w, thumb.h);
+        }
     }
 
     if let Some(handle) = cached_text(menu, "上下拖动可滚动列表") {
