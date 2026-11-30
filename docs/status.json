@@ -4,6 +4,7 @@
   "required_for_release": [
     "sdk",
     "docs",
+    "ci",
     "selftest",
     "sim",
     "toolchain",

@@ -17,6 +17,11 @@ if not defined PY (
     )
 )
 if not defined PY (
+    for /d %%D in ("%USERPROFILE%\.dsh\dsh-runtimes\*") do (
+        if exist "%%D\dependencies\python\python.exe" set "PY=%%D\dependencies\python\python.exe"
+    )
+)
+if not defined PY (
     echo.
     echo 没有找到可用的 Python 3。
     echo 请先安装 Python 3（安装时勾选 Add to PATH），或改用 PowerShell 运行 tools\check.ps1。

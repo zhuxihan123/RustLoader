@@ -204,7 +204,13 @@ def main() -> int:
             counts[item.get("status", "todo")] = counts.get(item.get("status", "todo"), 0) + 1
         total = len(items)
         done = counts.get("done", 0)
-        print(f"  进度：{done} / {total} 项已完成（{done * 100 // max(total, 1)}%）")
+        required = data.get("required_for_release", [])
+        by_id = {item.get("id"): item for item in items}
+        required_items = [by_id[i] for i in required if i in by_id]
+        required_done = sum(1 for item in required_items if item.get("status") == "done")
+        percent = required_done * 100 // max(len(required_items), 1)
+        print(f"  发布必做项：{required_done} / {len(required_items)} 完成（{percent}%）")
+        print(f"  全部条目：{done} / {total} 已完成")
         print()
         for item in items:
             mark = STATUS_LABEL.get(item.get("status", "todo"), TODO)
@@ -212,8 +218,6 @@ def main() -> int:
             note = item.get("note")
             if note:
                 print(f"         {note}")
-        required = data.get("required_for_release", [])
-        by_id = {item.get("id"): item for item in items}
         remaining = [
             by_id[i].get("title", i)
             for i in required
