@@ -158,6 +158,10 @@ impl Projectile {
         self.ai = Some(callback);
         self
     }
+    pub(super) fn with_kill_callback(mut self, callback: extern "C" fn(*mut Self, Handle)) -> Self {
+        self.on_kill = Some(callback);
+        self
+    }
     pub(super) fn with_tile_callback(
         mut self,
         callback: extern "C" fn(*mut Self, Handle, f32, f32),

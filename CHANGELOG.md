@@ -27,6 +27,15 @@
 - **链球碰方块不再被杀**：`tile_contact` 以前会把链球切到回收态，落地瞬间
   因为离玩家太近（<16 像素）被回收逻辑直接杀掉。现在链球碰方块不切状态，
   交给引擎挡住，按住时会老实躺在地上。
+- **链球改用自己算地形碰撞（0.1.75）**：自定义弹幕的 `aiStyle` 是 0，引擎的
+  通用弹幕碰撞处理会在 `tile_contact` 之外销毁弹幕；现在链球的 `tileCollide`
+  默认关闭，改由加载器调用 `Terraria.Collision.TileCollision` 计算实际位移，
+  悬挂着地会留在原地，抽回时仍可穿过方块。
+- **重复发射不再清掉旧链球（0.1.75）**：钩住 `Player.ItemCheck_Shoot`，同一玩家
+  同种链球还活着时直接跳过这次发射，保留旧球的状态；普通武器不受影响。
+- **弹幕销毁有回调了（0.1.75）**：链球注册 `on_kill`，销毁时打印
+  `Flail on_kill: slot N, state S, timeLeft T`，配合 `Flail landed` 定位
+  "是被谁杀掉的"。
 - 物品内部名只收裸名（字母/数字/下划线，≤64，不能带 `/`）；`modc` 现在会
   自动剥掉 `mod.id/` 前缀，否则真机报 `invalid or duplicate item name`。
 - `dev_scan` 现在走与正常加载一致的配方事务（`recipes::begin/commit`），

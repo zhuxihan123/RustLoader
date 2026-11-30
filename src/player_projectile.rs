@@ -96,13 +96,36 @@ struct Game {
     buff: usize,
 }
 
+static FLAIL_COLLISION: OnceLock<usize> = OnceLock::new();
+
+unsafe fn install_flail() -> Option<()> {
+    let class = weapon::patchlib_type_get_type?(c"Terraria".as_ptr(), c"Collision".as_ptr());
+    if class.is_null() {
+        return None;
+    }
+    let method =
+        weapon::patchlib_type_get_method_by_param_count?(class, c"TileCollision".as_ptr(), 10);
+    if method.is_null() {
+        return None;
+    }
+    let _ = FLAIL_COLLISION.set(method as usize);
+    hook(
+        4,
+        c"Player",
+        c"ItemCheck_Shoot",
+        4,
+        Some(block_duplicate_flail),
+        None,
+    )
+}
+
 static GAME: OnceLock<Game> = OnceLock::new();
 struct BeamNative {
     line: Line,
     intersects: Intersects,
 }
 static BEAM: OnceLock<BeamNative> = OnceLock::new();
-static HOOKS: Mutex<[Option<i16>; 4]> = Mutex::new([None; 4]);
+static HOOKS: Mutex<[Option<i16>; 5]> = Mutex::new([None; 5]);
 
 #[repr(C)]
 struct Registered {
@@ -359,11 +382,15 @@ pub(crate) unsafe extern "C" fn register(
     {
         return ERROR;
     }
+    if o.behavior == Behavior::Flail && install_flail().is_none() {
+        return ERROR;
+    }
     let owner = owner.to_owned();
     let name = name.to_owned();
     let raw = Projectile::npc_attack(&owner, &name, defaults, texture, hit_npc, ignore_player)
         .with_custom_ai(tick)
-        .with_tile_callback(tile_contact);
+        .with_tile_callback(tile_contact)
+        .with_kill_callback(projectile_killed);
     let pixels = weapon::pixels(
         std::slice::from_raw_parts(spec.rgba, spec.len),
         spec.width as usize,
@@ -540,7 +567,10 @@ unsafe extern "C" fn defaults(raw: *mut Projectile, instance: Handle) {
     for (field, value) in [
         (game.friendly, !beam),
         (game.immunity, true),
-        (game.tile, o.tile_collide && !beam && !minion),
+        (
+            game.tile,
+            o.tile_collide && !beam && !minion && o.behavior != Behavior::Flail,
+        ),
         (game.minion, minion),
         (
             game.melee,
@@ -813,7 +843,6 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             } else {
                 Vec2 { x: 12.0, y: 0.0 }
             };
-            set(game.tile, instance, o.tile_collide);
             // local_ai[0] 从「旋转角度」改成「飞行帧计数」，local_ai[1]=1 表示飞行中，
             // local_ai[2] 保留抛出速度。
             set(
@@ -856,9 +885,6 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 // 原版链球没有存活时间限制：按住时既挂在空中也躺在原地，
                 // 所以每帧把剩余时间续上，不然 240 帧后会在玩家脚边凭空消失。
                 set(game.time, instance, o.lifetime);
-                // 回收状态会关掉方块碰撞（穿墙飞回来），悬挂时要重新打开，
-                // 否则链球会直接掉进地里。
-                set(game.tile, instance, o.tile_collide);
                 velocity = Vec2 {
                     x: velocity.x * 0.95,
                     y: velocity.y + 0.8,
@@ -874,7 +900,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             velocity = owner_pos.minus(pos).toward(48.0);
         } else if local_ai[1] >= 2.0 {
             // case 2：朝玩家收回（原版这里不改 tileCollide，保持默认的方块碰撞）
-            if dist < 16.0 {
+            if !held && dist < 16.0 {
                 kill(game, instance);
                 return None;
             }
@@ -911,14 +937,17 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         return None;
     }
     if frame.velocity_x.is_finite() && frame.velocity_y.is_finite() {
-        set(
-            game.velocity,
-            instance,
-            Vec2 {
-                x: frame.velocity_x.clamp(-100.0, 100.0),
-                y: frame.velocity_y.clamp(-100.0, 100.0),
-            },
-        );
+        let mut movement = Vec2 {
+            x: frame.velocity_x.clamp(-100.0, 100.0),
+            y: frame.velocity_y.clamp(-100.0, 100.0),
+        };
+        if o.behavior == Behavior::Flail && o.tile_collide {
+            let state = read::<[f32; 3]>(game.local_ai, instance).unwrap_or_default();
+            if state[1] != 0.0 && state[1] != 4.0 {
+                movement = flail_ground_motion(game, entry, instance, state, movement);
+            }
+        }
+        set(game.velocity, instance, movement);
     }
     set(game.damage, instance, frame.damage.clamp(0, 100_000));
     set(game.time, instance, frame.time_left.clamp(1, 36_000));
@@ -1321,4 +1350,114 @@ pub(crate) fn shutdown() -> bool {
         }
     }
     true
+}
+
+unsafe fn flail_ground_motion(
+    game: &Game,
+    entry: &Registered,
+    projectile: Handle,
+    mut state: [f32; 3],
+    mut movement: Vec2,
+) -> Vec2 {
+    let Some(mut position) = read::<Vec2>(game.position, projectile) else {
+        return movement;
+    };
+    let (mut width, mut height) = (entry.width, entry.height);
+    let (mut fall_through, mut fall2, mut grav, mut ignore_doors, mut ignore_platforms, mut hoik) =
+        (false, false, 1_i32, false, false, true);
+    let mut args = [
+        ptr::from_mut(&mut position).cast(),
+        ptr::from_mut(&mut movement).cast(),
+        ptr::from_mut(&mut width).cast(),
+        ptr::from_mut(&mut height).cast(),
+        ptr::from_mut(&mut fall_through).cast(),
+        ptr::from_mut(&mut fall2).cast(),
+        ptr::from_mut(&mut grav).cast(),
+        ptr::from_mut(&mut ignore_doors).cast(),
+        ptr::from_mut(&mut ignore_platforms).cast(),
+        ptr::from_mut(&mut hoik).cast(),
+    ];
+    let mut clipped = movement;
+    if !call(
+        *FLAIL_COLLISION.get().unwrap(),
+        ptr::null_mut(),
+        &mut clipped,
+        &mut args,
+    ) || !clipped.x.is_finite()
+        || !clipped.y.is_finite()
+    {
+        return Vec2::default();
+    }
+    let impacted = (movement.x - clipped.x).abs() > 0.01 || (movement.y - clipped.y).abs() > 0.01;
+    if state[1] == 6.0 && impacted && movement.y > 0.0 && state[2] == 0.0 {
+        state[2] = 1.0;
+        set(game.local_ai, projectile, state);
+        report(&entry.owner, b"Flail landed: suspended projectile retained");
+    } else if impacted && state[1] == 1.0 {
+        set(game.local_ai, projectile, [0.0_f32, 2.0, 0.0]);
+    } else if impacted && state[1] == 2.0 && clipped.length() < 0.2 {
+        set(game.local_ai, projectile, [0.0_f32, 4.0, 0.0]);
+    }
+    clipped
+}
+
+extern "C" fn block_duplicate_flail(
+    player: Handle,
+    args: *mut Handle,
+    _: *const c_void,
+    _: Handle,
+) -> bool {
+    unsafe {
+        if args.is_null() {
+            return false;
+        }
+        let game = GAME.get().unwrap();
+        if !is_local(game, player) {
+            return false;
+        }
+        let item = args.add(1).read().cast::<Handle>();
+        if item.is_null() || item.read_unaligned().is_null() {
+            return false;
+        }
+        let id = read::<i32>(game.item_shoot, item.read_unaligned()).unwrap_or(0);
+        let is_flail =
+            registry().lock().unwrap().values().flatten().any(|entry| {
+                id > 0 && entry.raw.id == id && entry.options.behavior == Behavior::Flail
+            });
+        if !is_flail {
+            return false;
+        }
+        let Some(owner) = read::<i32>(game.slot, player) else {
+            return false;
+        };
+        let Some(array) =
+            read::<Handle>(game.projectiles, ptr::null_mut()).filter(|arr| !arr.is_null())
+        else {
+            return false;
+        };
+        (0..patchlib_array_length.unwrap()(array).min(1000) as i32)
+            .filter_map(|slot| element(array, slot))
+            .any(|p| {
+                read::<bool>(game.active, p) == Some(true)
+                    && read::<i32>(game.owner, p) == Some(owner)
+                    && read::<i32>(game.kind, p) == Some(id)
+            })
+    }
+}
+
+extern "C" fn projectile_killed(raw: *mut Projectile, instance: Handle) {
+    unsafe {
+        let entry = &*raw.cast::<Registered>();
+        if entry.options.behavior != Behavior::Flail || instance.is_null() {
+            return;
+        }
+        let game = GAME.get().unwrap();
+        let state = read::<[f32; 3]>(game.local_ai, instance).unwrap_or_default()[1];
+        let slot = read::<i32>(game.slot, instance).unwrap_or(-1);
+        let time = read::<i32>(game.time, instance).unwrap_or(-1);
+        report(
+            &entry.owner,
+            format!("Flail on_kill: slot {slot}, state {state}, timeLeft {time}").as_bytes(),
+        );
+    }
 }
