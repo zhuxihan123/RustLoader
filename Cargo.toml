@@ -1,6 +1,6 @@
 [package]
 name = "rustloader"
-version = "0.1.98"
+version = "0.1.99"
 edition = "2021"
 authors = ["zhuxihan123"]
 license = "MIT"

@@ -223,7 +223,8 @@ struct Menu {
     batch: Handle,
     draw_rect: DrawRect,
     draw_text: DrawText,
-    white: Handle,
+    row_tex: Handle,
+    panel_tex: Handle,
     icon: Handle,
     screen_w: Slot,
     screen_h: Slot,
@@ -384,21 +385,25 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let draw_rect: DrawRect = std::mem::transmute::<Handle, DrawRect>(draw_ptr);
     let draw_text: DrawText = std::mem::transmute::<Handle, DrawText>(text_ptr);
 
-    let mut pixel = [255u8, 255, 255, 255];
-    trace("menu: creating the 1x1 white texture");
-    let white = create_tex(1, 1, 4, pixel.as_mut_ptr(), pixel.len());
-    trace(&format!("menu: white texture={:#x}", white as usize));
+    // Bake the row colour into the texture: the tint argument of the
+    // SpriteBatch.Draw we call does not reach the callee reliably.
+    let mut row_pixel = [ROW_BG.r, ROW_BG.g, ROW_BG.b, ROW_BG.a];
+    let row_tex = create_tex(1, 1, 4, row_pixel.as_mut_ptr(), row_pixel.len());
+    trace(&format!("menu: row texture={:#x}", row_tex as usize));
+    let mut panel_pixel = [PANEL_BG.r, PANEL_BG.g, PANEL_BG.b, PANEL_BG.a];
+    let panel_tex = create_tex(1, 1, 4, panel_pixel.as_mut_ptr(), panel_pixel.len());
+    trace(&format!("menu: panel texture={:#x}", panel_tex as usize));
 
     // Simple 16x16 gear drawn at 4x so the row matches the vanilla icon size.
     let mut icon = icon_pixels();
     let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
     trace(&format!("menu: icon texture={:#x}", icon_tex as usize));
-    if white.is_null() {
-        trace("menu: could not create the 1x1 white texture");
+    if row_tex.is_null() || panel_tex.is_null() || icon_tex.is_null() {
+        trace("menu: could not create the row/panel/icon textures");
         return None;
     }
 
-    trace("menu: white texture ready, creating strings");
+    trace("menu: textures ready, creating strings");
     let (label, label_root) = rooted_string("模组设置")?;
     let (title, title_root) = rooted_string("模组设置")?;
     let (body, body_root) = rooted_string("这里以后列出已加载的模组")?;
@@ -409,7 +414,8 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         batch: batch_field,
         draw_rect,
         draw_text,
-        white,
+        row_tex,
+        panel_tex,
         icon: icon_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
         screen_h: screen_h.unwrap_or(Slot::Missing),
@@ -440,6 +446,12 @@ const ROW_TEXT: Rgba = Rgba {
     r: 255,
     g: 235,
     b: 160,
+    a: 255,
+};
+const WHITE: Rgba = Rgba {
+    r: 255,
+    g: 255,
+    b: 255,
     a: 255,
 };
 const PANEL_BG: Rgba = Rgba {
@@ -517,35 +529,37 @@ unsafe fn draw_menu() {
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     if !open {
         // Seventh row, placed just under the vanilla list.
+        // Keep most of the row inside the vanilla panel: taps below the panel
+        // are treated as "clicked outside" and close the pause menu.
         let w = width * 27 / 100;
-        let h = height * 85 / 1000;
+        let h = height * 7 / 100;
         let x = (width - w) / 2;
-        let y = height * 83 / 100;
+        let y = height * 77 / 100;
         let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
         let bg = if inside { ROW_BG_HOT } else { ROW_BG };
         let rect = Rect { x, y, w, h };
-        (menu.draw_rect)(batch, menu.white, rect, bg);
-        let side = h - h / 5;
+        (menu.draw_rect)(batch, menu.row_tex, rect, WHITE);
+        let side = h * 3 / 4;
         (menu.draw_rect)(
             batch,
             menu.icon,
             Rect {
-                x: x + h / 4,
+                x: x + h / 3,
                 y: y + (h - side) / 2,
                 w: side,
                 h: side,
             },
-            ROW_TEXT,
+            WHITE,
         );
         (menu.draw_text)(
             batch,
             menu.label,
-            (x + w / 2 + h / 3) as f32,
+            (x + w / 2) as f32,
             (y + h / 2) as f32,
             ROW_TEXT,
-            1.3,
-            0.0,
-            0.0,
+            1.0,
+            0.5,
+            0.5,
             -1,
         );
         if edge && inside {
@@ -558,7 +572,7 @@ unsafe fn draw_menu() {
     // Our own panel: full-screen backdrop, title, hint and a back button.
     (menu.draw_rect)(
         batch,
-        menu.white,
+        menu.panel_tex,
         Rect {
             x: 0,
             y: 0,
@@ -594,12 +608,7 @@ unsafe fn draw_menu() {
     let x = (width - w) / 2;
     let y = height * 80 / 100;
     let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
-    (menu.draw_rect)(
-        batch,
-        menu.white,
-        Rect { x, y, w, h },
-        if inside { ROW_BG_HOT } else { ROW_BG },
-    );
+    (menu.draw_rect)(batch, menu.row_tex, Rect { x, y, w, h }, WHITE);
     (menu.draw_text)(
         batch,
         menu.back,
