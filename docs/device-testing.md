@@ -4,7 +4,6 @@
 （Windows 缺 `dlltool.exe`，链接测试会失败）。
 
 ## 一键（推荐）
-
 仓库根目录：
 
 ```powershell
@@ -18,6 +17,9 @@ logcat）。流程：查设备 → 清空 logcat（给了 `-ModId` 时同时删�
 红时附 `screenshot.png`。
 
 脚本只负责启动和取证；进游戏后的点击、走到指定场景仍需手动完成。
+
+如果加载器开了 dev-scan（见 `install-flow.md`），连"TEF 导入"都省了：每次迭代只要
+`build → push → 跑 device-test.ps1`，适合一个人连跑几十轮。
 
 只分诊已有日志：
 

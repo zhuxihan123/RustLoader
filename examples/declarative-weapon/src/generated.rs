@@ -6,7 +6,7 @@ use rustloader_sdk::{Context, ModResult};
 pub fn register(ctx: &Context<'_>) -> ModResult<()> {
     // item example_demo/crystal_bow
     ctx.register_item(rustloader_sdk::ItemSpec {
-        name: c"example_demo/crystal_bow",
+        name: c"crystal_bow",
         display: c"水晶弓",
         tooltip: Some(c"由 mod.toml 生成，不需要手写 Rust。"),
         width: 16,
@@ -22,7 +22,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
     })?;
     // item example_demo/crystal_dust
     ctx.register_item(rustloader_sdk::ItemSpec {
-        name: c"example_demo/crystal_dust",
+        name: c"crystal_dust",
         display: c"水晶尘",
         tooltip: Some(c"合成水晶弓的材料。"),
         width: 16,
@@ -37,7 +37,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
     })?;
     // projectile example_demo/crystal_shard
     ctx.register_projectile(
-        c"example_demo/crystal_shard",
+        c"crystal_shard",
         8,
         8,
         include_bytes!("../assets/generated/example_demo_crystal_shard.rgba"),
@@ -49,7 +49,7 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
     )?;
     // weapon example_demo/crystal_bow
     ctx.set_item_attack(
-        c"example_demo/crystal_bow",
+        c"crystal_bow",
         rustloader_sdk::ItemAttack {
             class: rustloader_sdk::AttackClass::Ranged,
             damage: 24,
@@ -60,18 +60,18 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         },
     )?;
     ctx.bind_item_projectile(
-        c"example_demo/crystal_bow",
-        c"example_demo/crystal_shard",
+        c"crystal_bow",
+        c"crystal_shard",
         rustloader_sdk::ProjectileTrigger::NormalUse,
     )?;
     // recipe[0] -> example_demo/crystal_bow
     ctx.add_item_recipe(
-        c"example_demo/crystal_bow",
+        c"crystal_bow",
         1,
         &[
             rustloader_sdk::ItemIngredient::Vanilla { item: 9, count: 10 },
             rustloader_sdk::ItemIngredient::Custom {
-                name: c"example_demo/crystal_dust",
+                name: c"crystal_dust",
                 count: 2,
             },
         ],

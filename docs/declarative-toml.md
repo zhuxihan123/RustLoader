@@ -10,6 +10,11 @@ python tools/modc.py build <模组目录>           # 校验 + 生成 src/genera
 
 自定义 ID 写成 `mod.id/内部名`。内部名用于引用，显示名称可以写中文。原版引用目前只收录
 `terraria/wood`（木材）和 `terraria/work_bench`（工作台）；缺的原版 ID 补在 `tools/vanilla.json`。
+
+内部名有硬限制：**只能是字母、数字、下划线，最长 64 个字符，不能带 `/`**。`modc` 生成代码时会
+自动去掉 `mod.id/` 前缀，传给内核的是裸名；你只需要保证 TOML 里所有引用用的是同一个完整 ID。
+写错的典型症状是运行时日志里出现 `invalid or duplicate item name`。
+
 贴图路径以模组根目录为起点，写成 `assets/token.png` 这类相对路径。
 
 ## 三条硬限制

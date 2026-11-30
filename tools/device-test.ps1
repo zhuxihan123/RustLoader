@@ -17,6 +17,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# 输出统一成 UTF-8，避免在中文 Windows 控制台/管道里变成乱码
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
 $repo = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $repo "artifacts"
 $adbTemp = Join-Path $work "adb-temp"
@@ -44,6 +48,16 @@ if (-not $Serial) {
 $model = ((& $Adb -P $Port -s $Serial shell getprop ro.product.model) -join "").Trim()
 Write-Host "设备: $Serial ($model)" -ForegroundColor Cyan
 
+# PowerShell 5.1 会把原生命令写到 stderr 的行当成 ErrorRecord，
+# 配合 $ErrorActionPreference = "Stop" 会直接中断（monkey 就会这样）。
+# 这里统一吃掉 stderr，避免"命令其实成功了、脚本却挂了"。
+function Run-Adb {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $Adb -P $Port -s $Serial @Arguments 2>&1 } finally { $ErrorActionPreference = $previous }
+}
+
 $installed = & $Adb -P $Port -s $Serial shell pm list packages $Package 2>$null
 if (-not ($installed -match [regex]::Escape($Package))) {
     Fail "设备上没有安装 $Package；先装游戏和目标 Loader 包。" 1
@@ -58,25 +72,25 @@ $modLog = "/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods
 Write-Host "[1/4] 清空 logcat$(if ($ModId) { ' 和模组日志' })..." -ForegroundColor Cyan
 & $Adb -P $Port -s $Serial logcat -c 2>&1 | Out-Null
 if ($ModId) {
-    & $Adb -P $Port -s $Serial shell "rm -f '$modLog'" 2>&1 | Out-Null
+    Run-Adb shell "rm -f '$modLog'" | Out-Null
 }
 
 if ($NoLaunch) {
     Write-Host "[2/4] 跳过启动（-NoLaunch）" -ForegroundColor Yellow
 } else {
     Write-Host "[2/4] 启动 $Package，等待 $WaitSeconds 秒..." -ForegroundColor Cyan
-    & $Adb -P $Port -s $Serial shell monkey -p $Package -c android.intent.category.LAUNCHER 1 2>&1 | Out-Null
+    Run-Adb shell monkey -p $Package -c android.intent.category.LAUNCHER 1 | Out-Null
     Start-Sleep -Seconds $WaitSeconds
 }
 
 Write-Host "[3/4] 抓日志..." -ForegroundColor Cyan
 $logcatPath = Join-Path $dir "logcat.txt"
-& $Adb -P $Port -s $Serial logcat -d -t 40000 2>$null | Out-File -FilePath $logcatPath -Encoding utf8
+Run-Adb logcat -d -t 40000 | Out-File -FilePath $logcatPath -Encoding utf8
 
 $loaderPath = $null
 if ($ModId) {
     $loaderPath = Join-Path $dir "rustloader.log"
-    & $Adb -P $Port -s $Serial shell "cat '$modLog'" 2>$null | Out-File -FilePath $loaderPath -Encoding utf8
+    Run-Adb shell "cat '$modLog'" | Out-File -FilePath $loaderPath -Encoding utf8
     if ((Get-Item $loaderPath).Length -eq 0) {
         Write-Host "      模组日志为空：模组可能没被加载，或 ModId 写错。" -ForegroundColor Yellow
     }

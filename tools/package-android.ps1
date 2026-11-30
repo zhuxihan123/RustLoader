@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$KernelLib,
     [string]$ModDir,
     [string]$ModLib,
@@ -38,6 +38,30 @@ function Write-Zip($Output, $Entries) {
 
 if ($KernelLib) {
     $KernelLib = (Resolve-Path -LiteralPath $KernelLib).Path
+    # PowerShell 5.1 只有 .NET Framework，没有 NativeLibrary / SetDllImportResolver。
+    # 先把内核库复制成固定文件名，LoadLibraryW 按绝对路径装进来，
+    # DllImport 再用固定文件名命中"已加载模块"（Windows 按模块基名复用）。
+    $packKernel = Join-Path $env:TEMP 'RustLoaderTEFPkg.dll'
+    Copy-Item -LiteralPath $KernelLib -Destination $packKernel -Force
+
+    # 内核库是 MinGW 构建，依赖 libwinpthread-1.dll。把它复制到临时目录并把
+    # 该目录放进 PATH，LoadLibraryW 解析依赖时才能找到。
+    $packDir = Split-Path -Parent $packKernel
+    $pthread = Join-Path (Split-Path -Parent $KernelLib) 'libwinpthread-1.dll'
+    if (-not (Test-Path -LiteralPath $pthread)) {
+        $rustc = Get-Command rustc -ErrorAction SilentlyContinue
+        if ($rustc) { $pthread = Join-Path (Split-Path -Parent $rustc.Source) 'libwinpthread-1.dll' }
+    }
+    if (-not (Test-Path -LiteralPath $pthread)) {
+        $found = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.rustup\toolchains') -Filter 'libwinpthread-1.dll' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $pthread = $found.FullName }
+    }
+    if (Test-Path -LiteralPath $pthread) {
+        Copy-Item -LiteralPath $pthread -Destination $packDir -Force
+        $env:PATH = "$packDir;$env:PATH"
+    } else {
+        Write-Warning "找不到 libwinpthread-1.dll（MinGW 运行库），打包会失败。请把 mingw64\bin 加进 PATH。"
+    }
     if (-not ('RustLoaderPackaging.TefPackage' -as [type])) {
         Add-Type -TypeDefinition @"
 using System;
@@ -46,9 +70,12 @@ using System.Runtime.InteropServices;
 
 namespace RustLoaderPackaging {
     public static class TefPackage {
-        private const string Native = "RustLoader.TEFPkg";
+        private const string Native = "RustLoaderTEFPkg";
         private const ulong Fingerprint = 0x114514;
         private static string configuredLibrary;
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr LoadLibraryW(string path);
 
         [DllImport(Native, CallingConvention = CallingConvention.Cdecl)]
         private static extern int tefpkg_create_reserved_from_memory(ushort count, out IntPtr package);
@@ -72,9 +99,9 @@ namespace RustLoaderPackaging {
                 return;
             if (configuredLibrary != null)
                 throw new InvalidOperationException("Use a fresh PowerShell session to change the TEFKernel library.");
-            IntPtr handle = NativeLibrary.Load(library);
-            NativeLibrary.SetDllImportResolver(typeof(TefPackage).Assembly, (name, _, _) =>
-                name == Native ? handle : IntPtr.Zero);
+            IntPtr handle = LoadLibraryW(library);
+            if (handle == IntPtr.Zero)
+                throw new InvalidOperationException("LoadLibrary failed: " + Marshal.GetLastWin32Error());
             configuredLibrary = library;
         }
 
@@ -87,7 +114,8 @@ namespace RustLoaderPackaging {
             byte[] binary = File.ReadAllBytes(library);
             byte[] fileList = new byte[4];
             byte[] placeholder = new byte[] { 255 };
-            Check("Create package", tefpkg_create_reserved_from_memory(12, out IntPtr package));
+            IntPtr package;
+            Check("Create package", tefpkg_create_reserved_from_memory(12, out package));
             try {
                 for (int entry = 0; entry < 12; entry++) {
                     // Reserved entry 0 is the file list. Entry 1 is Android arm64.
@@ -111,7 +139,7 @@ namespace RustLoaderPackaging {
 }
 "@
     }
-    [RustLoaderPackaging.TefPackage]::Configure($KernelLib)
+    [RustLoaderPackaging.TefPackage]::Configure($packKernel)
     $package = Join-Path $dist "$([guid]::NewGuid().ToString('N')).tefpkg"
     try {
         [RustLoaderPackaging.TefPackage]::Build((Join-Path $release 'librustloader.so'), $package)

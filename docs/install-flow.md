@@ -48,6 +48,11 @@ python tools\device-test.ps1 -ModId <pkgId>
 2. 重新打包、推送，在 TEF 里对同一个 `pkgId` 再导入一次（覆盖安装）。
 3. 版本号没变时，TEF 可能认为"没更新"——这是最常见的"更新无效"原因。
 
+两条配套规则：
+
+- **同一个版本号只对应一份构建。** 改了代码（哪怕只是加日志）再分发，就要加 `versionCode`；否则用户和你自己都无法分辨手机上跑的是哪份。
+- 改完 `Cargo.toml` 的 `version` 后先跑一次 `cargo check`（或不带 `--locked` 的 `cargo build`），让 `Cargo.lock` 跟上；`tools/build-android.ps1` 用 `--locked` 构建，直接打包会报 `cannot update the lock file ... because --locked was passed`。
+
 `private/<pkgId>/` 的数据在覆盖安装后是否保留，尚未实测；当前按"保留"处理，实测后在此更新。
 
 ## 卸载
@@ -105,5 +110,36 @@ adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
 ## 自动化边界
 
 - 已自动：构建、打包、三件套校验、`adb push`、抓日志、分诊、失败截图。
-- 只能手点：TEF 里的"导入"。
-- 如果以后 TEF 提供 intent/CLI，`push-mod.ps1` 可以在 push 之后直接触发导入，这一步就能变成一条命令。
+- 只能手点：TEF 里的"导入"（正式安装）。
+- 开发期可以全自动：加载器支持 opt-in 的 dev-scan（见下），把包放进加载器自己的目录、在 `dev-scan` 里列一行，启动即加载。适合反复迭代，不适合交付给玩家。
+- 如果以后 TEF 提供 intent/CLI，`push-mod.ps1` 可以在 push 之后直接触发导入，正式安装也能一条命令。
+
+## 开发期安装：dev-scan（实验性）
+
+前提：设备上的加载器已经是带 dev-scan 的版本（0.1.67 之后）。
+
+设 `<mods>` = `/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods`。
+
+1. 建开关文件 `<mods>/zhuxihan123.rustloader/dev-scan`，一行一个包 ID：
+
+   ```
+   zhuxihan123.rustloader.test.selftest
+   ```
+
+   空行和 `#` 注释会被忽略；只加载这里**明确列出**的包。
+
+2. 按 TEF 的目录布局放文件：
+
+   - `<mods>/zhuxihan123.rustloader/private/<pkgId>/lib/lib<lib_name>.android.arm64.so`
+   - `<mods>/zhuxihan123.rustloader/mod/<pkgId>`：内容就是 zip 里的 `rustmod.json`
+
+3. 启动游戏。加载器日志里出现 `dev-scan: N mod(s) loaded`；该 mod 的
+   `logs/<pkgId>/rustloader.log` 里出现注册/SELFTEST 输出即成功。
+
+4. 关闭：删掉 `dev-scan` 里那一行（或整个文件），重启游戏，开发包不再加载。
+
+边界：
+
+- TEF 已启用的同 ID 会跳过，不会加载两次；
+- 不写 TEF 的 db，TEF 管理器里也不会显示这些包；
+- 开关文件不存在时，行为和普通安装完全一致。

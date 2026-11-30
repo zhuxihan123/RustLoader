@@ -213,6 +213,125 @@ fn library_path(private_dir: &Path, name: &str) -> Result<PathBuf, c_int> {
     }
 }
 
+/// 加载器自己的包 ID；dev-scan 时用它定位"加载器目录"。
+const LOADER_ID: &str = "zhuxihan123.rustloader";
+/// dev-scan 只做一次；内核不保证对加载器自己调用 init_mod，
+/// 所以在第一个 mod 的 load_mod 里懒触发最可靠。
+static DEV_SCANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// dev-scan 只接受形如 `example.demo` 的包 ID，拒绝路径分隔符与 `..`，防止越界。
+fn dev_id_allowed(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
+        })
+}
+
+/// opt-in 的开发期目录扫描（默认关闭）。
+///
+/// 开关文件：`<mods_root>/zhuxihan123.rustloader/dev-scan`，每行一个包 ID（`#` 开头是注释）。
+/// 只加载文件里明确列出的包；包的文件位置与 TEF 导入后的布局一致：
+/// `mod/<pkgId>` 描述文件 + `private/<pkgId>/lib/*.so`。
+/// TEF 清单里已有的 ID 会跳过，避免重复加载。不改 TEF 的 db。
+unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
+    let Ok(private_dir) = path_text(manifest.private_dir) else {
+        return;
+    };
+    let private = Path::new(&private_dir);
+    // 不同版本/不同 mod 传进来的 private_dir 深度不同：
+    //   <mods>/<loader_id>/private         （加载器自身）
+    //   <mods>/<loader_id>/private/<id>    （某个子 mod）
+    // 逐候选找出真正含 dev-scan 或 mod/ 的加载器目录。
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = private.parent() {
+        if let Some(grand) = parent.parent() {
+            candidates.push(grand.join(LOADER_ID));
+        }
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(grand) = private.parent().and_then(Path::parent) {
+        candidates.push(grand.to_path_buf());
+    }
+    let Some(loader_dir) = candidates
+        .iter()
+        .find(|dir| dir.join("dev-scan").is_file() || dir.join("mod").is_dir())
+    else {
+        // TODO(dev-scan): 诊断用，稳定后删除。
+        if !manifest.logs_dir.is_null() {
+            let text = format!("dev-scan: loader dir not found (private_dir={private_dir})");
+            write_log(manifest.logs_dir, 1, text.as_ptr(), text.len());
+        }
+        return;
+    };
+    let Ok(list) = fs::read_to_string(loader_dir.join("dev-scan")) else {
+        // TODO(dev-scan): 诊断用，稳定后删除。
+        if !manifest.logs_dir.is_null() {
+            let text = format!(
+                "dev-scan: no dev-scan file under {}",
+                loader_dir.to_string_lossy()
+            );
+            write_log(manifest.logs_dir, 1, text.as_ptr(), text.len());
+        }
+        return;
+    };
+    let mut loaded = 0usize;
+    let mut attempted = 0usize;
+    for line in list.lines() {
+        let id = line.trim();
+        if id.is_empty() || id.starts_with('#') || !dev_id_allowed(id) {
+            continue;
+        }
+        if mods.contains_key(id.as_bytes()) {
+            continue;
+        }
+        let Ok(cid) = CString::new(id) else {
+            continue;
+        };
+        let path = loader_dir.join("mod").join(id);
+        let dir = loader_dir.join("private").join(id);
+        let (Ok(path_c), Ok(dir_c), Ok(logs_c)) = (
+            CString::new(path.to_string_lossy().as_bytes()),
+            CString::new(dir.to_string_lossy().as_bytes()),
+            CString::new(dir.join("logs").to_string_lossy().as_bytes()),
+        ) else {
+            continue;
+        };
+        let dev = Manifest {
+            path: path_c.as_ptr(),
+            mod_id: cid.as_ptr(),
+            private_dir: dir_c.as_ptr(),
+            logs_dir: logs_c.as_ptr(),
+        };
+        let fail = |message: &str| {
+            write_log(logs_c.as_ptr(), 2, message.as_ptr(), message.len());
+        };
+        attempted += 1;
+        match open_mod(&dev, &cid) {
+            Ok(mut module) => {
+                // 与 init_mod 走同一条配方事务：add_item_recipe 只在 pending
+                // 存在且 owner 匹配时才会入队，否则返回 ERROR。
+                let pending = recipes::begin(&cid);
+                if (module.init)(std::ptr::from_ref(&module.context).cast()) == OK {
+                    pending.commit();
+                    module.initialized = true;
+                    mods.insert(cid.to_bytes().to_vec(), Box::new(module));
+                    loaded += 1;
+                } else {
+                    drop(pending);
+                    (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+                    fail(&format!("dev-scan: init failed for {id}"));
+                }
+            }
+            Err(code) => fail(&format!("dev-scan: open failed for {id} (code {code})")),
+        }
+    }
+    let summary = format!("dev-scan: {loaded}/{attempted} mod(s) loaded");
+    if !manifest.logs_dir.is_null() {
+        write_log(manifest.logs_dir, 0, summary.as_ptr(), summary.len());
+    }
+}
+
 unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
     let config_path = path_text(manifest.path)?;
     let private_dir = path_text(manifest.private_dir)?;
@@ -407,13 +526,22 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
                 code
             })?;
             mods.insert(id.to_bytes().to_vec(), Box::new(module));
+            if !DEV_SCANNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                dev_scan(manifest, mods);
+            }
         }
         Ok(())
     })
 }
 
 unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
-    operate(manifest, |_, id, mods| {
+    operate(manifest, |manifest, id, mods| {
+        // 加载器自己的初始化：TEFKernel 也会对加载器包本身调用一次 init_mod，
+        // 但这一步之前没有 load_mod 建过条目，所以要在查表之前先处理。
+        if id.to_bytes() == LOADER_ID.as_bytes() {
+            dev_scan(manifest, mods);
+            return Ok(());
+        }
         let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
         if !module.initialized {
             let pending = recipes::begin(id);

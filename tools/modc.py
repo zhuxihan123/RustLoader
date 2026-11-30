@@ -593,6 +593,11 @@ class Builder:
 
     # ---------- 生成 ----------
 
+    def short(self, ident: str) -> str:
+        """内核只接受不含 '/' 的裸名；mod.toml 里的完整 ID 在这里脱前缀。"""
+        prefix = str(self.mod_id) + "/"
+        return ident[len(prefix):] if ident.startswith(prefix) else ident
+
     def emit(self) -> str:
         lines: list[str] = []
         add = lines.append
@@ -615,7 +620,7 @@ class Builder:
                 options.append("use_ticks: " + str(int(weapon["use_ticks"])))
             tooltip = item.get("description")
             add("    ctx.register_item(rustloader_sdk::ItemSpec {")
-            add(f"        name: {c_literal(item_id)},")
+            add(f"        name: {c_literal(self.short(item_id))},")
             add(f"        display: {c_literal(item['name'])},")
             if isinstance(tooltip, str) and tooltip:
                 add(f"        tooltip: Some({c_literal(tooltip)}),")
@@ -635,7 +640,7 @@ class Builder:
             lifetime = int(projectile.get("lifetime_ticks", 240) or 240)
             add(f"    // projectile {projectile_id}")
             add("    ctx.register_projectile(")
-            add(f"        {c_literal(projectile_id)},")
+            add(f"        {c_literal(self.short(projectile_id))},")
             add(f"        {int(projectile['_width'])}, {int(projectile['_height'])},")
             add(f'        include_bytes!("../{rgba}"),')
             add("        rustloader_sdk::ProjectileOptions {")
@@ -651,7 +656,7 @@ class Builder:
             class_name = CLASS_NAMES[weapon.get("class", "melee")]
             add(f"    // weapon {item_id}")
             add("    ctx.set_item_attack(")
-            add(f"        {c_literal(item_id)},")
+            add(f"        {c_literal(self.short(item_id))},")
             add("        rustloader_sdk::ItemAttack {")
             add(f"            class: rustloader_sdk::AttackClass::{class_name},")
             add(f"            damage: {int(weapon.get('damage', 0) or 0)},")
@@ -665,8 +670,8 @@ class Builder:
             add("    )?;")
             if isinstance(projectile, str) and not projectile.startswith("terraria/"):
                 add("    ctx.bind_item_projectile(")
-                add(f"        {c_literal(item_id)},")
-                add(f"        {c_literal(projectile)},")
+                add(f"        {c_literal(self.short(item_id))},")
+                add(f"        {c_literal(self.short(projectile))},")
                 add("        rustloader_sdk::ProjectileTrigger::NormalUse,")
                 add("    )?;")
         for index, recipe in enumerate(self.recipes):
@@ -680,7 +685,7 @@ class Builder:
                 count = int(ingredient.get("count", 1) or 1)
                 if name in self.items:
                     ingredients.append(
-                        f"        rustloader_sdk::ItemIngredient::Custom {{ name: {c_literal(name)}, count: {count} }},"
+                        f"        rustloader_sdk::ItemIngredient::Custom {{ name: {c_literal(self.short(name))}, count: {count} }},"
                     )
                 elif "_id" in ingredient:
                     ingredients.append(
@@ -690,7 +695,7 @@ class Builder:
             station = recipe.get("_station")
             station_rust = f"Some({int(station)})" if station is not None else "None"
             add("    ctx.add_item_recipe(")
-            add(f"        {c_literal(result)},")
+            add(f"        {c_literal(self.short(result))},")
             add(f"        {int(recipe.get('count', 1) or 1)},")
             add("        &[")
             lines.extend(ingredients[1:-1])

@@ -10,8 +10,8 @@
 //! 3. `python tools/device-test.ps1 -ModId zhuxihan123.rustloader.test.selftest`。
 
 use rustloader_sdk::{
-    export_mod, log_check, Context, Feature, InitResult, ItemIngredient, ItemOptions, ItemSpec,
-    Level, ProjectileOptions, ProjectileTrigger,
+    export_mod, log_check, Context, Feature, InitResult, ItemAttack, ItemIngredient, ItemOptions,
+    ItemSpec, Level, ProjectileOptions, ProjectileTrigger,
 };
 
 /// 每个断言都走这里：打印一行，同时累计通过/失败数。
@@ -81,36 +81,52 @@ fn init(context: &Context<'_>) -> InitResult {
             .register_projectile(c"selftest_shard", 2, 2, &rgba, ProjectileOptions::default())
             .is_ok()
     );
+    // 名字必须是不含 '/' 的裸名（字母/数字/下划线，<=64）：
+    // 加载器按 (mod_id, name) 存，名字里带斜杠会被 register 直接拒掉。
+    // bind 还要求该物品先 set_item_attack（loader 里 entry.attack 为 None 时返回 INVALID）。
+    check!(
+        context,
+        passed,
+        failed,
+        "set_item_attack",
+        context
+            .set_item_attack(
+                c"selftest_probe",
+                ItemAttack {
+                    damage: 1,
+                    ..Default::default()
+                }
+            )
+            .is_ok()
+    );
+    let bind = context.bind_item_projectile(
+        c"selftest_probe",
+        c"selftest_shard",
+        ProjectileTrigger::NormalUse,
+    );
+    if let Err(error) = &bind {
+        context.log(Level::Error, &format!("bind_item_projectile: {error}"));
+    }
     check!(
         context,
         passed,
         failed,
         "bind_item_projectile",
-        context
-            .bind_item_projectile(
-                c"selftest_probe",
-                c"selftest_shard",
-                ProjectileTrigger::NormalUse
-            )
-            .is_ok()
+        bind.is_ok()
     );
-    check!(
-        context,
-        passed,
-        failed,
-        "add_item_recipe",
-        context
-            .add_item_recipe(
-                c"selftest_probe",
-                1,
-                &[ItemIngredient::Custom {
-                    name: c"selftest_probe",
-                    count: 1,
-                }],
-                None,
-            )
-            .is_ok()
+    let recipe = context.add_item_recipe(
+        c"selftest_probe",
+        1,
+        &[ItemIngredient::Custom {
+            name: c"selftest_probe",
+            count: 1,
+        }],
+        None,
     );
+    if let Err(error) = &recipe {
+        context.log(Level::Error, &format!("add_item_recipe: {error}"));
+    }
+    check!(context, passed, failed, "add_item_recipe", recipe.is_ok());
 
     context.log(
         Level::Info,
