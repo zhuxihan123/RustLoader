@@ -224,6 +224,7 @@ struct Menu {
     draw_rect: DrawRect,
     draw_text: DrawText,
     white: Handle,
+    icon: Handle,
     screen_w: Slot,
     screen_h: Slot,
     mouse_x: Slot,
@@ -387,6 +388,11 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     trace("menu: creating the 1x1 white texture");
     let white = create_tex(1, 1, 4, pixel.as_mut_ptr(), pixel.len());
     trace(&format!("menu: white texture={:#x}", white as usize));
+
+    // Simple 16x16 gear drawn at 4x so the row matches the vanilla icon size.
+    let mut icon = icon_pixels();
+    let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
+    trace(&format!("menu: icon texture={:#x}", icon_tex as usize));
     if white.is_null() {
         trace("menu: could not create the 1x1 white texture");
         return None;
@@ -404,6 +410,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         draw_rect,
         draw_text,
         white,
+        icon: icon_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
         screen_h: screen_h.unwrap_or(Slot::Missing),
         mouse_x: mouse_x.unwrap_or(Slot::Missing),
@@ -442,6 +449,45 @@ const PANEL_BG: Rgba = Rgba {
     a: 245,
 };
 
+const ICON: [&str; 16] = [
+    "................",
+    ".....######.....",
+    "....##....##....",
+    "...##..##..##...",
+    "..###.####.###..",
+    "..##..####..##..",
+    ".###.##..##.###.",
+    ".###.#....#.###.",
+    ".###.#....#.###.",
+    ".###.##..##.###.",
+    "..##..####..##..",
+    "..###.####.###..",
+    "...##..##..##...",
+    "....##....##....",
+    ".....######.....",
+    "................",
+];
+
+fn icon_pixels() -> Vec<u8> {
+    let mut pixels = vec![0u8; 64 * 64 * 4];
+    for (y, line) in ICON.iter().enumerate() {
+        for (x, cell) in line.bytes().enumerate() {
+            if cell != b'#' {
+                continue;
+            }
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let px = x * 4 + dx;
+                    let py = y * 4 + dy;
+                    let at = (py * 64 + px) * 4;
+                    pixels[at..at + 4].copy_from_slice(&[215, 220, 230, 255]);
+                }
+            }
+        }
+    }
+    pixels
+}
+
 unsafe fn draw_menu() {
     let Some(Some(menu)) = MENU.get() else {
         return;
@@ -470,24 +516,36 @@ unsafe fn draw_menu() {
 
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     if !open {
-        // Seventh row, placed under the vanilla list.
-        let w = width * 30 / 100;
-        let h = height * 7 / 100;
+        // Seventh row, placed just under the vanilla list.
+        let w = width * 27 / 100;
+        let h = height * 85 / 1000;
         let x = (width - w) / 2;
-        let y = height * 78 / 100;
+        let y = height * 83 / 100;
         let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
         let bg = if inside { ROW_BG_HOT } else { ROW_BG };
         let rect = Rect { x, y, w, h };
         (menu.draw_rect)(batch, menu.white, rect, bg);
+        let side = h - h / 5;
+        (menu.draw_rect)(
+            batch,
+            menu.icon,
+            Rect {
+                x: x + h / 4,
+                y: y + (h - side) / 2,
+                w: side,
+                h: side,
+            },
+            ROW_TEXT,
+        );
         (menu.draw_text)(
             batch,
             menu.label,
-            (x + w / 2) as f32,
+            (x + w / 2 + h / 3) as f32,
             (y + h / 2) as f32,
             ROW_TEXT,
-            1.0,
-            0.5,
-            0.5,
+            1.3,
+            0.0,
+            0.0,
             -1,
         );
         if edge && inside {
