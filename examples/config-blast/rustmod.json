@@ -1,7 +1,7 @@
 {
   "lib_name": "api_config_blast",
-  "version": "0.1.5",
-  "version_code": 5,
+  "version": "0.1.6",
+  "version_code": 6,
   "api_version": 25,
   "multiplayer_safe": false
 }

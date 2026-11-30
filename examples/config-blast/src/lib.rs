@@ -147,13 +147,11 @@ extern "C" fn shell_tick(frame: &mut rustloader_sdk::ProjectileFrame) {
         _ => (13.0, 4),
     };
     frame.damage = 8 + settings.power.clamp(1, 8) * 3 + bonus;
-    if frame.time_left == LIFETIME {
-        let length = (frame.velocity_x * frame.velocity_x + frame.velocity_y * frame.velocity_y)
-            .sqrt();
-        if length > f32::EPSILON {
-            frame.velocity_x = frame.velocity_x / length * speed;
-            frame.velocity_y = frame.velocity_y / length * speed;
-        }
+    // 每 tick 都把速度重设成当前模式的速度，改 mode 后飞行中的弹幕也会变。
+    let length = (frame.velocity_x * frame.velocity_x + frame.velocity_y * frame.velocity_y).sqrt();
+    if length > f32::EPSILON {
+        frame.velocity_x = frame.velocity_x / length * speed;
+        frame.velocity_y = frame.velocity_y / length * speed;
     }
 }
 
