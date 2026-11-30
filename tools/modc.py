@@ -28,6 +28,8 @@ CLASS_NAMES = {
     "magic": "Magic",
     "summon": "Summon",
 }
+# 第一批只开放能验证语义的类别；magic/summon 依赖法力/召唤物行为，等真机用例齐了再开。
+SUPPORTED_CLASSES = {"melee", "ranged"}
 BEHAVIOR_NAMES = {
     "straight": "Custom",
     "flail": "Flail",
@@ -383,8 +385,13 @@ class Builder:
         if not weapon:
             return
         cls = weapon.get("class")
-        if cls not in CLASS_NAMES:
-            self.report.add(1, f"{path}.class", f"class 必须是 {sorted(CLASS_NAMES)} 之一")
+        if cls not in SUPPORTED_CLASSES:
+            if cls in CLASS_NAMES:
+                self.report.add(
+                    1, f"{path}.class", f"class {cls!r} 第二批才开放；第一批只支持 melee、ranged"
+                )
+            else:
+                self.report.add(1, f"{path}.class", f"class 必须是 {sorted(CLASS_NAMES)} 之一")
         damage = weapon.get("damage")
         if damage is None:
             self.report.add(1, f"{path}.damage", "damage 必填")

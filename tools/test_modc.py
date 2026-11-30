@@ -31,7 +31,28 @@ item = "demo/a"
 count = 1
 """
 
+MAGIC_CLASS = """[mod]
+schema = 1
+id = "demo"
+name = "Demo"
+
+[[item]]
+id = "demo/a"
+name = "A"
+sprite = "a.png"
+
+[item.weapon]
+class = "magic"
+damage = 5
+"""
+
 CASES = [
+    (
+        "magic-class-deferred",
+        MAGIC_CLASS,
+        "第二批才开放",
+        1,
+    ),
     (
         "unknown-field",
         BASE.format(extra='color = "red"'),

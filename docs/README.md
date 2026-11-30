@@ -7,6 +7,7 @@
 | --- | --- |
 | 第一次写一个能加载的 mod | [quickstart.md](quickstart.md) |
 | 让 AI 改动/扩展一个 mod | [ai-authoring.md](ai-authoring.md) |
+| 只写数据做 mod，不碰 Rust（`mod.toml`） | [declarative-toml.md](declarative-toml.md) |
 | 查某个能力需要哪个内核/加载器版本 | [capabilities.md](capabilities.md)（自动生成） |
 | 运行时报错看不懂 | [errors.md](errors.md) |
 | 把旧代码升级到结构化错误 API | [migration-0.1.67.md](migration-0.1.67.md) |
