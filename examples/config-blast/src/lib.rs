@@ -12,6 +12,7 @@ use rustloader_sdk::{
     ItemSpec, ProjectileBehavior, ProjectileOptions,
 };
 use std::ffi::CStr;
+use std::os::raw::c_int;
 
 const GUN: &CStr = c"ConfigBlastBoomerang";
 const BOLT: &CStr = c"ConfigBlastBolt";
@@ -23,13 +24,16 @@ struct Settings {
 }
 
 fn read_settings(context: &Context<'_>) -> Settings {
+    read_from(&context.private_dir().join("config.values.json"))
+}
+
+fn read_from(path: &std::path::Path) -> Settings {
     let mut settings = Settings {
         power: 3,
         mode: "normal".to_string(),
         verbose: false,
     };
-    let path = context.private_dir().join("config.values.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return settings;
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -51,6 +55,7 @@ fn read_settings(context: &Context<'_>) -> Settings {
 }
 
 fn init(context: &Context<'_>) -> InitResult {
+    let _ = CONFIG_PATH.set(context.private_dir().join("config.values.json"));
     let settings = read_settings(context);
     if settings.verbose {
         context.log(
@@ -66,7 +71,7 @@ fn init(context: &Context<'_>) -> InitResult {
     // 只有 boomerang 支持一次多发，这里用单发 Custom 弹幕：
     // power 改伤害，mode 改弹速（两者都能在游戏里看出来）。
     let (speed, bonus) = match settings.mode.as_str() {
-        "fast" => (20.0, 0),
+        "fast" => (20.0_f32, 0),
         "heavy" => (8.0, 14),
         _ => (13.0, 4),
     };
@@ -79,10 +84,11 @@ fn init(context: &Context<'_>) -> InitResult {
         &shell_pixels(),
         ProjectileOptions {
             behavior: ProjectileBehavior::Custom,
-            lifetime: 150,
+            lifetime: LIFETIME,
             penetrate: 1,
             tile_collide: true,
             range: 460.0,
+            on_tick: Some(shell_tick),
             ..Default::default()
         },
     )?;
@@ -120,6 +126,35 @@ fn init(context: &Context<'_>) -> InitResult {
         None,
     )?;
     Ok(())
+}
+
+/// 弹幕每 tick 读一次这个文件，所以面板改完立刻影响下一发。
+static CONFIG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+const LIFETIME: c_int = 150;
+
+extern "C" fn shell_tick(frame: &mut rustloader_sdk::ProjectileFrame) {
+    let Some(path) = CONFIG_PATH.get() else {
+        return;
+    };
+    // 每 5 tick 读一次就够了，避免每帧读盘。
+    if frame.time_left % 5 != 0 {
+        return;
+    }
+    let settings = read_from(path);
+    let (speed, bonus) = match settings.mode.as_str() {
+        "fast" => (20.0_f32, 0),
+        "heavy" => (8.0, 14),
+        _ => (13.0, 4),
+    };
+    frame.damage = 8 + settings.power.clamp(1, 8) * 3 + bonus;
+    if frame.time_left == LIFETIME {
+        let length = (frame.velocity_x * frame.velocity_x + frame.velocity_y * frame.velocity_y)
+            .sqrt();
+        if length > f32::EPSILON {
+            frame.velocity_x = frame.velocity_x / length * speed;
+            frame.velocity_y = frame.velocity_y / length * speed;
+        }
+    }
 }
 
 fn cleanup(_: &Context<'_>) {}
