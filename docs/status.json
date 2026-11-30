@@ -1,12 +1,12 @@
 {
   "updated": "2026-11-30",
-  "goal": "让 mod 作者（包括用 AI 的人）能自己完成、自己测试一个 mod，并稳定发布",
+  "goal": "让个人创作者用 AI 写 mod 时尽量少出错，同时保证性能；验收以真机为准，电脑工具只减少手工",
   "required_for_release": [
     "sdk",
     "docs",
     "ci",
     "selftest",
-    "sim",
+    "device-test-tool",
     "toolchain",
     "device-retest",
     "install-flow",
@@ -44,10 +44,16 @@
       "note": "没有它，每次改动都要人装包、进游戏、复现、读日志。做出来后只需看最后几行。"
     },
     {
+      "id": "device-test-tool",
+      "title": "一键真机测试：查设备、拉日志、自动分诊",
+      "status": "todo",
+      "note": "把“装包→进游戏→复现→抓日志→人工看”压成一条命令，失败自动截图；真机仍是唯一验收依据。"
+    },
+    {
       "id": "sim",
       "title": "离线模拟器：不装手机就能测注册/回滚",
-      "status": "todo",
-      "note": "这是让 mod 作者不依赖真机开发的关键；工作量最大，但对“正式版”是硬门槛。"
+      "status": "later",
+      "note": "用户判断真机更准确，故不作为发布门槛；以后只用作批量回归，验收仍以手机为准。"
     },
     {
       "id": "toolchain",
