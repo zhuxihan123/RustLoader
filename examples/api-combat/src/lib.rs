@@ -404,6 +404,10 @@ fn add_custom_attacks(context: &Context<'_>) -> InitResult {
                 ProjectileTrigger::NormalUse
             },
         )?;
+        if behavior == ProjectileBehavior::Boomerang {
+            // 一次三发、扇形 24 度、飞行/回收速度 16。
+            context.set_projectile_burst(name, 3, 16.0, 24.0)?;
+        }
     }
     Ok(())
 }

@@ -23,6 +23,16 @@
   `tools/combat_trace.py`（一次复现的状态转移时间线）。流程见 `docs/troubleshooting.md`。
 - **启动标记**：加载器每个进程写一行 `rustloader <版本> (ABI <N>) starting`，
   日志可以按启动切段，排障工具自动从最后一个标记开始读。
+- **回旋镖多发与自定义飞行速度（SDK ABI 25）**：
+  `context.set_projectile_burst(name, count, speed, spread)`，一次发射
+  1..=8 发、扇形角度 0..=180 度、速度 0 = 沿用武器 `shoot_speed`。
+  需要 `Feature::ProjectileBurst`（`required_abi` 25）；旧 mod 照旧走 ABI ≤24 的段。
+- **回旋镖自己算地形碰撞**：和链球同一个坑（`aiStyle` 0 时引擎通用碰撞会销毁弹幕），
+  现在回旋镖也关掉 `tileCollide`，由加载器算位移，碰方块转回收态并打
+  `Boomerang bounced`。
+- **销毁理由打点**：所有加载器主动销毁弹幕的地方都会先写
+  `Flail/Boomerang/Beam/Minion/Charge kill: id=<identity> slot=<slot> timeLeft=<n> reason=<原因>`，
+  `on_kill` 也与 `id/slot` 对齐，能分清是引擎杀的还是加载器杀的。
 
 ### 修复
 - **链球（Flail）行为对齐原版 `AI_015_Flails`**：扔出后飞满 10 帧或到达射程会

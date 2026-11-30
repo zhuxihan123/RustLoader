@@ -78,7 +78,7 @@ use std::{
     path::Path,
 };
 
-pub const ABI_VERSION: c_int = 24;
+pub const ABI_VERSION: c_int = 25;
 
 mod error;
 
@@ -300,6 +300,15 @@ pub struct RawContextV24 {
     ) -> c_int,
     pub set_ammo_group:
         unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, c_int) -> c_int,
+}
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct RawContextV25 {
+    pub base: RawContextV24,
+    /// `(mod_id, projectile name, count, boomerang speed, spread degrees)`.
+    pub set_projectile_burst:
+        unsafe extern "C" fn(*const c_char, *const c_char, c_int, f32, f32) -> c_int,
 }
 
 #[repr(C)]
@@ -1576,6 +1585,40 @@ impl<'a> Context<'a> {
         } {
             0 => Ok(()),
             code => Err(ModError::rejected("set_accessory_texture", code)),
+        }
+    }
+
+    /// Throws several projectiles per shot and sets the boomerang flight speed.
+    ///
+    /// `count` is how many projectiles one shot spawns (`1..=8`), fanned out by
+    /// `spread_degrees`. `speed` overrides the flight speed of boomerangs
+    /// (`0.0` keeps the weapon's shoot speed). Call it after
+    /// [`Self::register_projectile`] and bind the projectile to an item with
+    /// [`Self::bind_item_projectile`]; the binding decides which item throws it.
+    pub fn set_projectile_burst(
+        &self,
+        name: &CStr,
+        count: u8,
+        speed: f32,
+        spread_degrees: f32,
+    ) -> ModResult<()> {
+        self.require(Feature::ProjectileBurst)?;
+        let api = unsafe { &*self.extended.cast::<RawContextV25>() };
+        match unsafe {
+            (api.set_projectile_burst)(
+                self.raw.mod_id,
+                name.as_ptr(),
+                count as c_int,
+                speed,
+                spread_degrees,
+            )
+        } {
+            0 => Ok(()),
+            -2 => Err(ModError::invalid(
+                "projectile burst",
+                "count must be 1..=8, speed 0.0..=80.0, spread 0.0..=180.0",
+            )),
+            code => Err(ModError::rejected("set_projectile_burst", code)),
         }
     }
 

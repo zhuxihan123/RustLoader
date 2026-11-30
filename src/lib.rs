@@ -4,8 +4,8 @@ use libloading::Library;
 use rustloader_sdk::{
     RawContext, RawContextV10, RawContextV11, RawContextV12, RawContextV13, RawContextV14,
     RawContextV15, RawContextV16, RawContextV17, RawContextV18, RawContextV19, RawContextV20,
-    RawContextV21, RawContextV22, RawContextV23, RawContextV24, RawContextV5, RawContextV6,
-    RawContextV7, RawContextV8, RawContextV9, ABI_VERSION,
+    RawContextV21, RawContextV22, RawContextV23, RawContextV24, RawContextV25, RawContextV5,
+    RawContextV6, RawContextV7, RawContextV8, RawContextV9, ABI_VERSION,
 };
 use serde::Deserialize;
 use std::{
@@ -97,7 +97,7 @@ struct LoadedMod {
     cleanup: Cleanup,
     initialized: bool,
     _strings: [CString; 4],
-    context: RawContextV24,
+    context: RawContextV25,
     info: MultiplayerInfo,
 }
 
@@ -413,7 +413,8 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
         init,
         cleanup,
         initialized: false,
-        context: RawContextV24 {
+        context: RawContextV25 {
+            base: RawContextV24 {
             base: RawContextV23 {
             base: RawContextV22 {
             base: RawContextV21 {
@@ -503,6 +504,8 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
             set_equip_effect: items::combat::set_effect,
             set_armor_set_effect: items::combat::set_set_effect,
             set_ammo_group: items::ammo_group::configure,
+            },
+            set_projectile_burst: items::player_projectile::set_burst,
         },
         info: MultiplayerInfo {
             mod_id: strings[0].as_ptr(),

@@ -39,6 +39,30 @@ python tools/triage_log.py --strict rustloader.log
 `--from-line` / `--to-line` 对**每份输入**都生效，所以行号窗口只给单个复现日志；
 顺手多塞一个 build.log 时，它会提示"只有 N 行，起始行超出范围"，而不是假装没有匹配。
 
+## 证据清单：先定版本和对象
+
+`mod_diagnose.py` 的 `--version` / `--object` / `--expect` 把"一次复现"钉死：
+
+```bash
+python -X utf8 tools/mod_diagnose.py combat.log \
+  --version "Loader 0.1.77 / api-combat 0.1.2" \
+  --object "Boomerang id=41 slot=7" \
+  --from-line 120 --to-line 180 \
+  --expect "Boomerang thrown" --expect "Boomerang returning"
+```
+
+它会打印 `版本：… | 对象：…`，再逐条给出 `已记录：X（N 行）` 或
+`未观测：X（不能据此判断该分支未执行）`。缺 version / object / to-line 时会提醒
+"证据范围未定全"。
+
+0.1.77 起，加载器主动销毁弹幕前都会写一行：
+
+```
+[INFO] Boomerang kill: id=41 slot=7 timeLeft=180 reason=boomerang returned
+```
+
+`on_kill` 回调也带同一个 `id/slot`。两者对不上的那次，就是引擎杀的。
+
 ## 切段：启动标记
 
 0.1.76 起，加载器在每个进程的第一次 `load_mod` 往日志写一行：

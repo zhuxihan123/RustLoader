@@ -119,6 +119,9 @@ def main():
     configure_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="+", type=Path)
+    parser.add_argument("--version", help="本次实际加载的 Loader 和模组版本")
+    parser.add_argument("--object", help="对象 ID、槽位和生成序号等")
+    parser.add_argument("--expect", action="append", default=[], help="本次预期观察到的日志标记，可重复")
     parser.add_argument("--baseline", action="append", type=Path, default=[])
     parser.add_argument("--match", action="append", default=[], help="业务关键词，可重复")
     parser.add_argument("--regex", action="append", default=[], help="业务正则，可重复")
@@ -137,8 +140,23 @@ def main():
         patterns = [(label, re.compile(pattern, re.I)) for label, pattern in SIGNALS.items()]
         patterns += [(word, re.compile(re.escape(word), re.I)) for word in args.match]
         patterns += [(expr, re.compile(expr, re.I)) for expr in args.regex]
+        patterns += [(marker, re.compile(re.escape(marker), re.I)) for marker in args.expect
+                     if marker not in args.match]
+        if args.expect:
+            print(f"版本：{args.version or '未提供'} | 对象：{args.object or '未提供'}")
+            if not args.version or not args.object or args.to_line is None:
+                print("证据范围未定全：补上版本、对象和本次复现的行号范围。")
         print("复现日志（多文件按输入顺序列出，行号范围分别应用）")
         observed = scan(args.logs, args.from_line, args.to_line, patterns, args.context, args.limit)
+        if args.expect:
+            print("\n证据清单（当前窗口）")
+            for marker in dict.fromkeys(args.expect):
+                count = observed[marker]
+                if count:
+                    print(f"  已记录：{marker}（{count} 行）")
+                else:
+                    print(f"  未观测：{marker}（不能据此判断该分支未执行）")
+            print("命中表示文字出现过。对应版本和对象仍需核对日志原文。")
         if args.baseline:
             print("\n对照日志（整份）")
             baseline = scan(args.baseline, 1, None, patterns, 0, args.limit)

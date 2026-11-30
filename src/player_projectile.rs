@@ -53,6 +53,7 @@ struct Game {
     active: usize,
     owner: usize,
     kind: usize,
+    identity: usize,
     damage: usize,
     time: usize,
     tile: usize,
@@ -94,6 +95,9 @@ struct Game {
     check_mana: usize,
     kill: usize,
     buff: usize,
+    knockback: usize,
+    source_item: usize,
+    spawn: usize,
 }
 
 static FLAIL_COLLISION: OnceLock<usize> = OnceLock::new();
@@ -115,11 +119,219 @@ unsafe fn install_flail() -> Option<()> {
         c"ItemCheck_Shoot",
         4,
         Some(block_duplicate_flail),
-        None,
+        Some(burst_on_shot),
     )
 }
 
+/// 一次发射多发的配置：数量 1..=8、速度 0（沿用武器）..=80、扇形总角度 0..=180。
+pub(crate) unsafe extern "C" fn set_burst(
+    owner: *const c_char,
+    name: *const c_char,
+    count: c_int,
+    speed: f32,
+    spread: f32,
+) -> c_int {
+    if owner.is_null() || name.is_null() {
+        return INVALID;
+    }
+    if !(1..=8).contains(&count)
+        || !(0.0..=80.0).contains(&speed)
+        || !(0.0..=180.0).contains(&spread)
+    {
+        return INVALID;
+    }
+    if !speed.is_finite() || !spread.is_finite() {
+        return INVALID;
+    }
+    let owner = CStr::from_ptr(owner);
+    let name = CStr::from_ptr(name);
+    let mut registry = registry().lock().unwrap();
+    let Some(entry) = registry.get_mut(owner.to_bytes()).and_then(|entries| {
+        entries
+            .iter_mut()
+            .find(|entry| entry.name.as_c_str() == name)
+    }) else {
+        return INVALID;
+    };
+    if entry.options.behavior != Behavior::Boomerang && count > 1 {
+        // 只有回旋镖支持多发：其它行为一次发射多颗会改掉手感/数值。
+        return INVALID;
+    }
+    entry.burst = Burst {
+        count,
+        speed,
+        spread,
+    };
+    drop(registry);
+    if count > 1 && install_flail().is_none() {
+        return ERROR;
+    }
+    OK
+}
+
+/// ItemCheck_Shoot 的后置回调：引擎射出第一发之后再补 count-1 发。
+extern "C" fn burst_on_shot(player: Handle, args: *mut Handle, _: Handle, _: *const c_void) {
+    unsafe {
+        if args.is_null() {
+            return;
+        }
+        let Some(game) = GAME.get() else {
+            return;
+        };
+        if !is_local(game, player) {
+            return;
+        }
+        let item = args.add(1).read().cast::<Handle>();
+        if item.is_null() || item.read_unaligned().is_null() {
+            return;
+        }
+        let item = item.read_unaligned();
+        let Some(kind) = read::<c_int>(game.item_shoot, item) else {
+            return;
+        };
+        if kind <= 0 {
+            return;
+        }
+        let found = registry()
+            .lock()
+            .unwrap()
+            .values()
+            .flatten()
+            .find(|entry| entry.raw.id == kind && entry.burst.count > 1)
+            .map(|entry| (entry.burst, entry.owner.clone()));
+        let Some((burst, owner_name)) = found else {
+            return;
+        };
+        burst_spawn(game, player, item, kind, burst, &owner_name);
+    }
+}
+
+unsafe fn burst_spawn(
+    game: &Game,
+    player: Handle,
+    item: Handle,
+    kind: c_int,
+    burst: Burst,
+    owner_name: &CString,
+) {
+    let (Some(array), Some(owner)) = (
+        read::<Handle>(game.projectiles, ptr::null_mut()).filter(|array| !array.is_null()),
+        read::<c_int>(game.slot, player),
+    ) else {
+        return;
+    };
+    // 原型 = 引擎刚射出的那一发。identity 单调递增，取同 owner+kind 里最大的那个。
+    let mut best: Option<(c_int, Vec2, Vec2, c_int, f32)> = None;
+    for slot in 0..patchlib_array_length.unwrap()(array).min(1000) as i32 {
+        let Some(projectile) = element(array, slot) else {
+            continue;
+        };
+        if read::<bool>(game.active, projectile) != Some(true)
+            || read::<c_int>(game.owner, projectile) != Some(owner)
+            || read::<c_int>(game.kind, projectile) != Some(kind)
+        {
+            continue;
+        }
+        let identity = read::<c_int>(game.identity, projectile).unwrap_or(-1);
+        let (Some(position), Some(velocity), Some(damage)) = (
+            read::<Vec2>(game.position, projectile),
+            read::<Vec2>(game.velocity, projectile),
+            read::<c_int>(game.damage, projectile),
+        ) else {
+            continue;
+        };
+        let knockback = read::<f32>(game.knockback, projectile).unwrap_or(0.0);
+        if best.is_none_or(|current| identity > current.0) {
+            best = Some((identity, position, velocity, damage, knockback));
+        }
+    }
+    let Some((_, position, velocity, damage, knockback)) = best else {
+        return;
+    };
+    let mut source: Handle = ptr::null_mut();
+    if game.source_item != 0 {
+        let mut argument: Handle = item;
+        let mut source_args = [ptr::from_mut(&mut argument).cast()];
+        let ok = weapon::patchlib_method_invoke_args.unwrap()(
+            game.source_item as Handle,
+            player,
+            ptr::from_mut(&mut source).cast(),
+            source_args.as_mut_ptr(),
+        );
+        if !ok || source.is_null() {
+            report(owner_name, b"burst: projectile source unavailable");
+            return;
+        }
+    }
+    let speed = if burst.speed > 0.0 {
+        burst.speed
+    } else {
+        velocity.length()
+    };
+    let base = velocity.toward(speed);
+    let step = if burst.count > 1 {
+        burst.spread.to_radians() / (burst.count - 1) as f32
+    } else {
+        0.0
+    };
+    let half = (burst.count - 1) as f32 * 0.5;
+    for index in 1..burst.count {
+        let angle = (index as f32 - half) * step;
+        let (sin, cos) = angle.sin_cos();
+        let (mut x, mut y) = (position.x, position.y);
+        let (mut vx, mut vy) = (base.x * cos - base.y * sin, base.x * sin + base.y * cos);
+        let (mut kind_arg, mut damage_arg, mut knockback_arg, mut owner_arg) =
+            (kind, damage, knockback, owner);
+        let (mut ai0, mut ai1, mut ai2) = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut modifier: Handle = ptr::null_mut();
+        let mut spawn_args = [
+            ptr::from_mut(&mut source).cast(),
+            ptr::from_mut(&mut x).cast(),
+            ptr::from_mut(&mut y).cast(),
+            ptr::from_mut(&mut vx).cast(),
+            ptr::from_mut(&mut vy).cast(),
+            ptr::from_mut(&mut kind_arg).cast(),
+            ptr::from_mut(&mut damage_arg).cast(),
+            ptr::from_mut(&mut knockback_arg).cast(),
+            ptr::from_mut(&mut owner_arg).cast(),
+            ptr::from_mut(&mut ai0).cast(),
+            ptr::from_mut(&mut ai1).cast(),
+            ptr::from_mut(&mut ai2).cast(),
+            ptr::from_mut(&mut modifier).cast(),
+        ];
+        let mut index_out = -1_i64;
+        let ok = weapon::patchlib_method_invoke_args.unwrap()(
+            game.spawn as Handle,
+            ptr::null_mut(),
+            ptr::from_mut(&mut index_out).cast(),
+            spawn_args.as_mut_ptr(),
+        );
+        if !ok {
+            report(owner_name, b"burst: NewProjectile failed");
+            return;
+        }
+    }
+}
+
 static GAME: OnceLock<Game> = OnceLock::new();
+
+/// 一次发射几发、扇形角度、飞行速度。count=1 表示关闭。
+#[derive(Clone, Copy)]
+struct Burst {
+    count: c_int,
+    speed: f32,
+    spread: f32,
+}
+
+impl Default for Burst {
+    fn default() -> Self {
+        Burst {
+            count: 1,
+            speed: 0.0,
+            spread: 0.0,
+        }
+    }
+}
 struct BeamNative {
     line: Line,
     intersects: Intersects,
@@ -136,6 +348,7 @@ struct Registered {
     height: c_int,
     pixels: Vec<u8>,
     options: ProjectileOptions,
+    burst: Burst,
 }
 unsafe impl Send for Registered {}
 type Registry = HashMap<Vec<u8>, Vec<Box<Registered>>>;
@@ -181,6 +394,7 @@ unsafe fn init() -> Option<()> {
         active: field(proj, c"active"),
         owner: field(proj, c"owner"),
         kind: field(proj, c"type"),
+        identity: field(proj, c"identity"),
         damage: field(proj, c"damage"),
         time: field(proj, c"timeLeft"),
         tile: field(proj, c"tileCollide"),
@@ -222,6 +436,9 @@ unsafe fn init() -> Option<()> {
         check_mana: method(player, c"CheckMana", 3),
         kill: method(proj, c"Kill", 0),
         buff: method(npc, c"AddBuff", 3),
+        knockback: field(proj, c"knockBack"),
+        source_item: method(player, c"GetProjectileSource_Item", 1),
+        spawn: method(proj, c"NewProjectile", 13),
     };
     if [
         game.position,
@@ -403,6 +620,7 @@ pub(crate) unsafe extern "C" fn register(
         height: spec.height,
         pixels,
         options: o,
+        burst: Burst::default(),
     });
     if !add(&mut entry.raw) {
         return ERROR;
@@ -569,7 +787,10 @@ unsafe extern "C" fn defaults(raw: *mut Projectile, instance: Handle) {
         (game.immunity, true),
         (
             game.tile,
-            o.tile_collide && !beam && !minion && o.behavior != Behavior::Flail,
+            o.tile_collide
+                && !beam
+                && !minion
+                && !matches!(o.behavior, Behavior::Flail | Behavior::Boomerang),
         ),
         (game.minion, minion),
         (
@@ -647,6 +868,42 @@ unsafe fn kill(game: &Game, instance: Handle) {
     );
 }
 
+fn label(behavior: Behavior) -> &'static str {
+    match behavior {
+        Behavior::Flail => "Flail",
+        Behavior::Boomerang => "Boomerang",
+        Behavior::Beam => "Beam",
+        Behavior::Minion => "Minion",
+        Behavior::Custom => "Charge",
+    }
+}
+
+/// `id=<identity> slot=<slot>`：生成、碰撞、销毁三条日志靠它认出同一个弹幕。
+fn ident(game: &Game, instance: Handle) -> String {
+    let (id, slot) = unsafe {
+        (
+            read::<c_int>(game.identity, instance).unwrap_or(-1),
+            read::<c_int>(game.slot, instance).unwrap_or(-1),
+        )
+    };
+    format!("id={id} slot={slot}")
+}
+
+/// 主动销毁前先写理由：on_kill 回调分不清这一次是引擎杀的还是加载器杀的。
+unsafe fn despawn(game: &Game, entry: &Registered, instance: Handle, reason: &str) {
+    let time = read::<c_int>(game.time, instance).unwrap_or(-1);
+    report(
+        &entry.owner,
+        format!(
+            "{} kill: {} timeLeft={time} reason={reason}",
+            label(entry.options.behavior),
+            ident(game, instance)
+        )
+        .as_bytes(),
+    );
+    kill(game, instance);
+}
+
 extern "C" fn tile_contact(raw: *mut Projectile, instance: Handle, _: f32, _: f32) {
     unsafe {
         let game = GAME.get().unwrap();
@@ -675,7 +932,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
     let owner_id = read::<c_int>(game.owner, instance)?;
     let owner = element(read::<Handle>(game.players, ptr::null_mut())?, owner_id)?;
     if read::<bool>(game.dead, owner) != Some(false) {
-        kill(game, instance);
+        despawn(game, entry, instance, "owner dead");
         return None;
     }
     let pos = center(game, instance)?;
@@ -692,7 +949,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         && (local_ai[0] < 0.0 || (local_ai[0] == 0.0 && charge.is_some()))
     {
         let Some(attack) = charge else {
-            kill(game, instance);
+            despawn(game, entry, instance, "charge missing attack");
             return None;
         };
         let ticks = (-local_ai[0]) as i32;
@@ -717,7 +974,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             return Some(());
         }
         if !mana(game, owner, attack.mana, true) {
-            kill(game, instance);
+            despawn(game, entry, instance, "charge out of mana");
             return None;
         }
         let factor = (ticks as f32 / 60.0).clamp(0.0, 1.0);
@@ -733,7 +990,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         report(&entry.owner, message.as_bytes());
     } else if o.behavior == Behavior::Beam {
         if !held || !matching_held_projectile(game, owner, entry.raw.id) {
-            kill(game, instance);
+            despawn(game, entry, instance, "beam not held");
             return None;
         }
         set(
@@ -751,7 +1008,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 .and_then(|item| read::<c_int>(game.item_mana, item))
                 .unwrap_or(0);
             if !mana(game, owner, cost, true) {
-                kill(game, instance);
+                despawn(game, entry, instance, "beam out of mana");
                 return None;
             }
         }
@@ -774,7 +1031,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
     } else if o.behavior == Behavior::Minion {
         let age = local_ai[0] as c_int;
         if age % 12 == 0 && !within_minion_budget(game, instance, owner, owner_id) {
-            kill(game, instance);
+            despawn(game, entry, instance, "minion budget");
             return None;
         }
         set(game.time, instance, 2_i32);
@@ -798,12 +1055,15 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         let spin = o.behavior == Behavior::Flail && local_ai[1] == 0.0;
         if spin && held {
             if !matching_held_projectile(game, owner, entry.raw.id) {
-                kill(game, instance);
+                despawn(game, entry, instance, "flail item released");
                 return None;
             }
             if local_ai[0] == 0.0 {
                 local_ai[2] = velocity.length().max(12.0);
-                report(&entry.owner, b"Flail started spinning");
+                report(
+                    &entry.owner,
+                    format!("Flail started spinning {}", ident(game, instance)).as_bytes(),
+                );
             }
             let theta = local_ai[0] * std::f32::consts::PI / 6.0;
             let radius = (o.range * 0.15).clamp(32.0, 82.0);
@@ -826,14 +1086,42 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         //   2 朝玩家收回，被按住转 6，贴近到 16 就消失。
         // 回旋镖不参与这套状态机，沿用「飞到射程就回收」。
         if o.behavior == Behavior::Boomerang {
-            if local_ai[1] >= 2.0 || dist >= o.range {
+            // 自定义飞行速度：0 表示沿用武器 shoot_speed。
+            let speed = if entry.burst.speed > 0.0 {
+                entry.burst.speed
+            } else {
+                velocity.length()
+            };
+            if local_ai[1] == 0.0 && local_ai[2] == 0.0 {
+                // 只打一次：标记抛出，之后 [2] 不再表示"未记录"。
+                set(game.local_ai, instance, [0.0_f32, 0.0, 1.0]);
+                if entry.burst.speed > 0.0 {
+                    velocity = velocity.toward(entry.burst.speed);
+                }
+                report(
+                    &entry.owner,
+                    format!("Boomerang thrown {}", ident(game, instance)).as_bytes(),
+                );
+            } else if local_ai[1] < 2.0 && dist >= o.range {
                 if dist < 20.0 {
-                    kill(game, instance);
+                    despawn(game, entry, instance, "boomerang out of range");
                     return None;
                 }
                 set(game.tile, instance, false);
                 set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
-                velocity = owner_pos.minus(pos).toward(15.0);
+                report(
+                    &entry.owner,
+                    format!("Boomerang returning {}", ident(game, instance)).as_bytes(),
+                );
+            } else if local_ai[1] >= 2.0 {
+                if dist < 20.0 {
+                    despawn(game, entry, instance, "boomerang returned");
+                    return None;
+                }
+                set(game.tile, instance, false);
+                velocity = owner_pos
+                    .minus(pos)
+                    .toward(if speed > 0.0 { speed } else { 15.0 });
             }
         } else if spin {
             attach(game, entry, instance, owner_pos);
@@ -850,7 +1138,10 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 instance,
                 [0.0_f32, 1.0, local_ai[2].max(12.0)],
             );
-            report(&entry.owner, b"Flail released");
+            report(
+                &entry.owner,
+                format!("Flail released {}", ident(game, instance)).as_bytes(),
+            );
         } else if local_ai[1] == 1.0 {
             if held {
                 // case 1：飞行中再按住 → 悬挂（速度打两折，之后受重力）
@@ -859,7 +1150,10 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                     x: velocity.x * 0.2,
                     y: velocity.y * 0.2,
                 };
-                report(&entry.owner, b"Flail held");
+                report(
+                    &entry.owner,
+                    format!("Flail held {}", ident(game, instance)).as_bytes(),
+                );
             } else {
                 let frames = local_ai[0] + 1.0;
                 if frames >= 10.0 || dist >= o.range {
@@ -877,7 +1171,10 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             if !held || dist > o.range + 160.0 {
                 // case 6：松手（或者被拉得太远）→ 转 4 快速收回
                 set(game.local_ai, instance, [0.0_f32, 4.0, 0.0]);
-                report(&entry.owner, b"Flail retracting");
+                report(
+                    &entry.owner,
+                    format!("Flail retracting {}", ident(game, instance)).as_bytes(),
+                );
             } else {
                 // 按住期间像原版的 channel 一样把物品使用时间顶上，
                 // 否则 itemTime 归零会让游戏再生成一个链球。
@@ -893,7 +1190,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         } else if local_ai[1] == 4.0 {
             // case 4：抽回，原版这里关掉方块碰撞，直接穿回玩家身上
             if dist <= 48.0 {
-                kill(game, instance);
+                despawn(game, entry, instance, "flail retracted");
                 return None;
             }
             set(game.tile, instance, false);
@@ -901,7 +1198,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         } else if local_ai[1] >= 2.0 {
             // case 2：朝玩家收回（原版这里不改 tileCollide，保持默认的方块碰撞）
             if !held && dist < 16.0 {
-                kill(game, instance);
+                despawn(game, entry, instance, "flail returned");
                 return None;
             }
             if held {
@@ -933,7 +1230,7 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
         callback(&mut frame);
     }
     if frame.despawn {
-        kill(game, instance);
+        despawn(game, entry, instance, "mod requested despawn");
         return None;
     }
     if frame.velocity_x.is_finite() && frame.velocity_y.is_finite() {
@@ -941,10 +1238,10 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             x: frame.velocity_x.clamp(-100.0, 100.0),
             y: frame.velocity_y.clamp(-100.0, 100.0),
         };
-        if o.behavior == Behavior::Flail && o.tile_collide {
+        if matches!(o.behavior, Behavior::Flail | Behavior::Boomerang) && o.tile_collide {
             let state = read::<[f32; 3]>(game.local_ai, instance).unwrap_or_default();
-            if state[1] != 0.0 && state[1] != 4.0 {
-                movement = flail_ground_motion(game, entry, instance, state, movement);
+            if o.behavior == Behavior::Boomerang || (state[1] != 0.0 && state[1] != 4.0) {
+                movement = own_ground_motion(game, entry, instance, state, movement);
             }
         }
         set(game.velocity, instance, movement);
@@ -1352,7 +1649,7 @@ pub(crate) fn shutdown() -> bool {
     true
 }
 
-unsafe fn flail_ground_motion(
+unsafe fn own_ground_motion(
     game: &Game,
     entry: &Registered,
     projectile: Handle,
@@ -1389,6 +1686,14 @@ unsafe fn flail_ground_motion(
         return Vec2::default();
     }
     let impacted = (movement.x - clipped.x).abs() > 0.01 || (movement.y - clipped.y).abs() > 0.01;
+    if entry.options.behavior == Behavior::Boomerang {
+        // 回旋镖撞墙就回头（原版行为），不切到链球的 4/6 状态。
+        if impacted && state[1] == 0.0 {
+            set(game.local_ai, projectile, [0.0_f32, 2.0, 0.0]);
+            report(&entry.owner, b"Boomerang bounced");
+        }
+        return clipped;
+    }
     if state[1] == 6.0 && impacted && movement.y > 0.0 && state[2] == 0.0 {
         state[2] = 1.0;
         set(game.local_ai, projectile, state);
@@ -1448,16 +1753,20 @@ extern "C" fn block_duplicate_flail(
 extern "C" fn projectile_killed(raw: *mut Projectile, instance: Handle) {
     unsafe {
         let entry = &*raw.cast::<Registered>();
-        if entry.options.behavior != Behavior::Flail || instance.is_null() {
+        if instance.is_null() {
             return;
         }
+        let label = label(entry.options.behavior);
         let game = GAME.get().unwrap();
         let state = read::<[f32; 3]>(game.local_ai, instance).unwrap_or_default()[1];
-        let slot = read::<i32>(game.slot, instance).unwrap_or(-1);
         let time = read::<i32>(game.time, instance).unwrap_or(-1);
         report(
             &entry.owner,
-            format!("Flail on_kill: slot {slot}, state {state}, timeLeft {time}").as_bytes(),
+            format!(
+                "{label} on_kill: {} state {state}, timeLeft {time}",
+                ident(game, instance)
+            )
+            .as_bytes(),
         );
     }
 }

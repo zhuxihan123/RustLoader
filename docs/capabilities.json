@@ -1,5 +1,5 @@
 {
-  "abi_version": 24,
+  "abi_version": 25,
   "core": {
     "required_abi": 4,
     "methods": [
@@ -310,6 +310,15 @@
       "required_abi": 24,
       "methods": [
         "register_projectile"
+      ]
+    },
+    {
+      "id": "projectile_burst",
+      "variant": "ProjectileBurst",
+      "name": "projectile burst",
+      "required_abi": 25,
+      "methods": [
+        "set_projectile_burst"
       ]
     }
   ]

@@ -104,6 +104,8 @@ pub enum Feature {
     EquipEffect,
     /// Armor set equipment callback.
     ArmorSetEffect,
+    /// Several projectiles per shot and a boomerang flight speed.
+    ProjectileBurst,
 }
 
 impl Feature {
@@ -142,6 +144,7 @@ impl Feature {
         Feature::AmmoGroup,
         Feature::EquipEffect,
         Feature::ArmorSetEffect,
+        Feature::ProjectileBurst,
     ];
 
     /// Human-readable name, stable across versions (used in logs and errors).
@@ -180,6 +183,7 @@ impl Feature {
             Feature::AmmoGroup => "ammo group",
             Feature::EquipEffect => "equipment callback",
             Feature::ArmorSetEffect => "armor set callback",
+            Feature::ProjectileBurst => "projectile burst",
         }
     }
 
@@ -214,6 +218,7 @@ impl Feature {
             | Feature::AmmoGroup
             | Feature::EquipEffect
             | Feature::ArmorSetEffect => 24,
+            Feature::ProjectileBurst => 25,
         }
     }
 }
