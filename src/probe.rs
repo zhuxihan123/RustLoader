@@ -226,6 +226,12 @@ static MOUSE_LEFT_SETTER: AtomicUsize = AtomicUsize::new(0);
 static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
 static FRAME_X: AtomicI32 = AtomicI32::new(-1);
 static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
+static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
+static ITEMS_FIELD: AtomicUsize = AtomicUsize::new(0);
+static LOCATION_FIELD: AtomicUsize = AtomicUsize::new(0);
+static SCALE_FIELD: AtomicUsize = AtomicUsize::new(0);
+static PAUSE_INSTANCE: AtomicUsize = AtomicUsize::new(0);
+static VANILLA_DUMPED: AtomicBool = AtomicBool::new(false);
 static LAST_PRESS_X: AtomicI32 = AtomicI32::new(0);
 static LAST_PRESS_Y: AtomicI32 = AtomicI32::new(0);
 static LAST_PRESS_HIT: AtomicI32 = AtomicI32::new(0);
@@ -770,6 +776,38 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let create_tex = weapon::terraria_texture2d_create?;
 
     let main = get_type(c"Terraria".as_ptr(), c"Main".as_ptr());
+    {
+        let class = |name: &CStr| {
+            let found = get_type(c"Terraria".as_ptr(), name.as_ptr());
+            if found.is_null() {
+                get_type(c"".as_ptr(), name.as_ptr())
+            } else {
+                found
+            }
+        };
+        let pause_ty = class(c"GUISettingsPauseMenu");
+        let list_ty = class(c"GUIContollerTransactionButtonList");
+        let layout_ty = class(c"TransactionButton_Layout");
+        if !pause_ty.is_null() && !list_ty.is_null() && !layout_ty.is_null() {
+            LIST_FIELD.store(
+                find_field(pause_ty, "_controllerList") as usize,
+                Ordering::Relaxed,
+            );
+            ITEMS_FIELD.store(find_field(list_ty, "_items") as usize, Ordering::Relaxed);
+            LOCATION_FIELD.store(
+                find_field(layout_ty, "Location") as usize,
+                Ordering::Relaxed,
+            );
+            SCALE_FIELD.store(find_field(layout_ty, "Scale") as usize, Ordering::Relaxed);
+        }
+        trace(&format!(
+            "menu: vanilla fields list={} items={} loc={} scale={}",
+            LIST_FIELD.load(Ordering::Relaxed) != 0,
+            ITEMS_FIELD.load(Ordering::Relaxed) != 0,
+            LOCATION_FIELD.load(Ordering::Relaxed) != 0,
+            SCALE_FIELD.load(Ordering::Relaxed) != 0,
+        ));
+    }
     let batch_ty = get_type(
         c"Microsoft.Xna.Framework.Graphics".as_ptr(),
         c"SpriteBatch".as_ptr(),
@@ -1527,6 +1565,39 @@ unsafe fn draw_menu() {
     }
 
     let panel = panel_rect(width, height);
+    if !VANILLA_DUMPED.swap(true, Ordering::Relaxed) {
+        let instance = PAUSE_INSTANCE.load(Ordering::Relaxed) as Handle;
+        let list_field = LIST_FIELD.load(Ordering::Relaxed) as Handle;
+        let items_field = ITEMS_FIELD.load(Ordering::Relaxed) as Handle;
+        let location_field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+        let scale_field = SCALE_FIELD.load(Ordering::Relaxed) as Handle;
+        if !instance.is_null() && !list_field.is_null() {
+            if let Some(list) = read_value::<Handle>(list_field, instance) {
+                if let Some(items) = read_value::<Handle>(items_field, list) {
+                    if let (Some(length), Some(at)) =
+                        (super::patchlib_array_length, super::patchlib_array_at)
+                    {
+                        let count = length(items);
+                        trace_line(&format!("vanilla: {count} items"));
+                        for index in 0..count.min(12) {
+                            let mut item: Handle = ptr::null_mut();
+                            if !at(items, index, item) {
+                                continue;
+                            }
+                            let element = (&raw mut item).cast::<u8>() as Handle;
+                            let location = read_value::<[f32; 2]>(location_field, element)
+                                .unwrap_or([-1.0, -1.0]);
+                            let scale = read_value::<f32>(scale_field, element).unwrap_or(-1.0);
+                            trace_line(&format!(
+                                "vanilla: item {index} at {:.1},{:.1} scale {:.2}",
+                                location[0], location[1], scale
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
     if LAST_PRESS_NEW.swap(false, Ordering::Relaxed) {
         trace_line(&format!(
             "press x={} y={} panel={} {} {} {} back={} {} {} {} hit={}",
@@ -1884,7 +1955,8 @@ extern "C" fn on_pause_menu_pre(_: Handle, _: *mut Handle, _: *const c_void, _: 
     false
 }
 
-extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
+extern "C" fn on_pause_menu_post(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
+    PAUSE_INSTANCE.store(object as usize, Ordering::Relaxed);
     unsafe {
         if in_main_menu() {
             reset_menu("world unloaded");
