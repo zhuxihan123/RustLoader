@@ -7,6 +7,27 @@
 ## 未发布（开发中）
 
 ### 新增
+- **召唤物消耗改为加载器自己扣（0.1.83）**：0.1.82 给召唤物品标
+  `consumable = true` 之后仍然不消耗——原版 `Player.ItemCheck` 的扣物品分支要求
+  `itemTime == itemTimeMax`，自定义物品的使用不走那段流程，所以永远不满足。现在
+  改由召唤回调自己扣 `stack`，扣到 0 时仿 `Item.TurnToAir` 把 `type` 与 `prefix`
+  清零，并写 `Summon item used: stack <前> -> <后>, itemTime <n>/<max>, itemAnimation <n>`
+  （这三个数是为了确认原版分支到底有没有跑）。同时把 `consumable` 置回 false，
+  避免以后原版分支真的跑起来时扣两次。
+- **召唤物品清掉继承来的词缀/稀有度（0.1.83）**：内核自定义物品是从模板建的，
+  没被显式写过的字段会保留模板值，表现就是召唤物上冒出莫名其妙的词缀/颜色。
+  现在 `item_defaults` 显式把 `prefix = 0`、`rare = 1`、`scale = 1`，并写一行
+  `Summon item defaults: prefix <旧> -> 0, rare <旧> -> 1, scale <旧> -> 1`。
+- **所有 `consumable` 物品改由加载器扣（0.1.83）**：同一个坑，`register_item`
+  注册的可堆叠消耗品（飞刀、投掷物、自定义药水）也不能指望原版
+  `Player.ItemCheck` 的扣物品分支——它要求 `itemTime == itemTimeMax`，而自定义
+  物品的使用由内核回调驱动，那段永远不满足。现在 `used()` 回调里自己扣 `stack`，
+  扣到 0 时把 `type`/`prefix` 清零，并写 `Item <名字>: consumed, stack <前> -> <后>`；
+  `consumable` 字段同时置 false，避免原版分支真的跑起来时扣两次。
+- **短剑照原版补 `holdStyle`（0.1.83）**：原版短剑（Item 946/4707）是
+  `useStyle = 3` + `holdStyle = 2` + `useAnimation = 22` + `useTime = 22` +
+  `knockBack = 5`；我们之前只设了 `useStyle`，缺少持握姿势，动作按普通挥砍播。
+  现在 `useStyle == 3` 时加载器自动补 `holdStyle = 2`（不改 SDK，不动 ABI）。
 - **召唤物去重 + 消耗（0.1.82）**：召唤物品（`register_npc`/`register_slime` 内部
   私造的召唤道具）现在按 `CountNPCS(id) >= 1` 去重——同类型 NPC 世界中已存活时
   直接跳过召唤、不消耗物品，并写 `NPC summon skipped: type <id> already alive`；

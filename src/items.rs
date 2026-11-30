@@ -22,6 +22,10 @@ struct Fields {
     numbers: [usize; 11],
     flags: [usize; 5],
     use_style: usize,
+    hold_style: usize,
+    stack: usize,
+    item_type: usize,
+    prefix: usize,
     knockback: usize,
     position: usize,
     net_mode: usize,
@@ -96,6 +100,10 @@ unsafe fn install() -> Option<()> {
         ]
         .map(|name| get(item, name)),
         use_style: get(item, c"useStyle"),
+        hold_style: get(item, c"holdStyle"),
+        stack: get(item, c"stack"),
+        item_type: get(item, c"type"),
+        prefix: get(item, c"prefix"),
         knockback: get(item, c"knockBack"),
         position: get(entity, c"position"),
         net_mode: get(main, c"netMode"),
@@ -104,6 +112,10 @@ unsafe fn install() -> Option<()> {
         || fields.flags.contains(&0)
         || [
             fields.use_style,
+            fields.hold_style,
+            fields.stack,
+            fields.item_type,
+            fields.prefix,
             fields.knockback,
             fields.position,
             fields.net_mode,
@@ -257,6 +269,33 @@ unsafe fn set<T: Copy>(field: usize, object: Handle, value: T) {
     }
 }
 
+unsafe fn read<T: Copy>(field: usize, object: Handle) -> Option<T> {
+    let pointer = weapon::patchlib_field_get_pointer.unwrap()(field as Handle, object).cast::<T>();
+    (!pointer.is_null()).then(|| pointer.read_unaligned())
+}
+
+/// Mirrors what vanilla does for its own consumables. Custom items never reach the
+/// engine's decrement branch, so the loader has to take a stack off itself.
+unsafe fn consume(entry: &Entry, object: Handle) {
+    let fields = FIELDS.get().unwrap();
+    let stack = read::<c_int>(fields.stack, object).unwrap_or(0);
+    if stack > 1 {
+        set(fields.stack, object, stack - 1);
+    } else {
+        set(fields.stack, object, 0_i32);
+        set(fields.prefix, object, 0_u8);
+        set(fields.item_type, object, 0_i32);
+    }
+    if let Some(logs) = &entry.logs {
+        let name = entry.name.to_string_lossy();
+        let message = format!(
+            "Item {name}: consumed, stack {stack} -> {}",
+            (stack - 1).max(0)
+        );
+        crate::write_log(logs.as_ptr(), 0, message.as_ptr(), message.len());
+    }
+}
+
 unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
     let entry = &*raw.cast::<Entry>();
     let fields = FIELDS.get().unwrap();
@@ -278,7 +317,11 @@ unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
     }
     for (field, value) in fields.flags.into_iter().zip([
         o.material,
-        o.consumable,
+        // Vanilla only decrements a stack from its own `ItemCheck` consumption
+        // branch, which a custom item's use never reaches, so the loader consumes
+        // in `used()` instead. Leaving the flag on would consume twice if the
+        // engine branch ever fires.
+        false,
         o.potion,
         o.auto_reuse,
         o.melee_damage > 0,
@@ -286,6 +329,12 @@ unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
         set(field, object, value);
     }
     set(fields.use_style, object, o.use_style);
+    // Vanilla shortswords (Item 946/4707) pair useStyle 3 with holdStyle 2. Without
+    // the hold pose the arm animation plays as a normal swing, which reads as the
+    // wrong motion for a shortsword.
+    if o.use_style == 3 {
+        set(fields.hold_style, object, 2_i32);
+    }
     set(fields.knockback, object, o.knockback);
     combat::defaults(entry, object);
     player_projectile::set_shot(entry, object);
@@ -299,7 +348,7 @@ unsafe extern "C" fn texture(raw: *mut Item) -> Handle {
     weapon::texture_sheet(entry.width, entry.height, &entry.rgba)
 }
 
-unsafe extern "C" fn used(raw: *mut Item, player: Handle, _: Handle) {
+unsafe extern "C" fn used(raw: *mut Item, player: Handle, item: Handle) {
     let entry = &*raw.cast::<Entry>();
     let fields = FIELDS.get().unwrap();
     let get = weapon::patchlib_field_get_pointer.unwrap();
@@ -308,6 +357,9 @@ unsafe extern "C" fn used(raw: *mut Item, player: Handle, _: Handle) {
         return;
     }
     audio::play(entry.owner.as_ptr(), 2, -1.0, -1.0);
+    if entry.options.consumable {
+        consume(entry, item);
+    }
     if let Some(callback) = entry.on_use {
         let pos = get(fields.position as Handle, player).cast::<[f32; 2]>();
         if !pos.is_null() {

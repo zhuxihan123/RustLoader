@@ -130,8 +130,16 @@ struct Data {
     item_fields: [(Handle, c_int); 3],
     consumable: Handle,
     use_style: Handle,
+    stack: Handle,
+    item_type: Handle,
+    prefix: Handle,
+    rare: Handle,
+    scale: Handle,
     pos: Handle,
     net_mode: Handle,
+    player_time: Handle,
+    player_time_max: Handle,
+    player_anim: Handle,
     options: NpcOptions,
     flags: Vec<(Handle, bool)>,
     health: Handle,
@@ -164,6 +172,7 @@ struct Data {
     dialogue: Mutex<(Vec<CString>, usize)>,
     natural_spawned: AtomicBool,
     ai_observed: AtomicBool,
+    defaults_observed: AtomicBool,
 }
 
 struct Registered {
@@ -1040,8 +1049,29 @@ unsafe extern "C" fn item_defaults(raw: *mut weapon::Item, object: Handle) {
     for (field, value) in data.item_fields {
         set(field, object, value);
     }
-    set(data.consumable, object, true);
+    // The kernel builds custom items from a template, so fields we never touch can
+    // keep the template's values. A leftover prefix or rarity is what shows up as an
+    // unexplained affix/tooltip line on the summon item, so clear them explicitly.
+    let (prefix, rarity, scale) = (
+        read::<u8>(data.prefix, object).unwrap_or(0),
+        read::<c_int>(data.rare, object).unwrap_or(-1),
+        read::<f32>(data.scale, object).unwrap_or(-1.0),
+    );
+    set(data.prefix, object, 0_u8);
+    set(data.rare, object, 1_i32);
+    set(data.scale, object, 1.0_f32);
+    // Vanilla refuses to consume custom items here; the summon callback decrements
+    // the stack itself, so the engine must not do it a second time.
+    set(data.consumable, object, false);
     set(data.use_style, object, 4_u8);
+    if !data.defaults_observed.swap(true, Ordering::Relaxed) {
+        data.log(
+            0,
+            &format!(
+                "Summon item defaults: prefix {prefix} -> 0, rare {rarity} -> 1, scale {scale} -> 1"
+            ),
+        );
+    }
 }
 
 unsafe extern "C" fn npc_texture(raw: *mut Npc) -> Handle {
@@ -1096,7 +1126,7 @@ unsafe extern "C" fn death(raw: *mut Npc, object: Handle) {
     }
 }
 
-unsafe extern "C" fn summon(raw: *mut weapon::Item, player: Handle, _item: Handle) {
+unsafe extern "C" fn summon(raw: *mut weapon::Item, player: Handle, item: Handle) {
     let data = &*(*raw.cast::<ItemEntry>()).data;
     let mode = address::<c_int>(data.net_mode, ptr::null_mut());
     let position = address::<Vec2>(data.pos, player);
@@ -1136,15 +1166,41 @@ unsafe extern "C" fn summon(raw: *mut weapon::Item, player: Handle, _item: Handl
     }
     let pos = position.read_unaligned();
     if world_event::summon(&data.owner, id, pos, player) {
+        consume_summon_item(data, item, player);
         return;
     }
     let Vec2 { x, y } = pos;
     let slot = terraria_npc_manager_spawn.unwrap()(id, x + 72.0, y - 24.0);
     if slot >= 0 {
         data.log(0, &format!("NPC spawned: type {id}, slot {slot}"));
+        consume_summon_item(data, item, player);
     } else {
         data.log(2, &format!("NPC spawn failed: type {id}"));
     }
+}
+
+/// Vanilla only consumes an item when its own `ItemCheck` reaches the consumption
+/// branch, which never happens for a custom item whose use is handled by the kernel.
+/// Decrement here instead, and mirror `Item.TurnToAir` once the last one is gone.
+unsafe fn consume_summon_item(data: &Data, item: Handle, player: Handle) {
+    let stack = read::<c_int>(data.stack, item).unwrap_or(0);
+    let time = read::<c_int>(data.player_time, player).unwrap_or(-1);
+    let time_max = read::<c_int>(data.player_time_max, player).unwrap_or(-1);
+    let animation = read::<c_int>(data.player_anim, player).unwrap_or(-1);
+    if stack > 1 {
+        set(data.stack, item, stack - 1);
+    } else {
+        set(data.stack, item, 0_i32);
+        set(data.prefix, item, 0_u8);
+        set(data.item_type, item, 0_i32);
+    }
+    data.log(
+        0,
+        &format!(
+            "Summon item used: stack {stack} -> {}, itemTime {time}/{time_max}, itemAnimation {animation}",
+            stack.saturating_sub(1).max(0)
+        ),
+    );
 }
 
 unsafe fn static_array(field: Handle) -> Handle {
@@ -1430,13 +1486,28 @@ pub(super) unsafe extern "C" fn register_extended(
     ];
     let use_style = field(item, c"useStyle".as_ptr());
     let consumable = field(item, c"consumable".as_ptr());
+    let stack = field(item, c"stack".as_ptr());
+    let item_type = field(item, c"type".as_ptr());
+    let prefix = field(item, c"prefix".as_ptr());
+    let rare = field(item, c"rare".as_ptr());
+    let scale = field(item, c"scale".as_ptr());
     let pos = field(entity, c"position".as_ptr());
     let net_mode = field(main, c"netMode".as_ptr());
+    let player = ty(c"Terraria".as_ptr(), c"Player".as_ptr());
+    let player_time = field(player, c"itemTime".as_ptr());
+    let player_time_max = field(player, c"itemTimeMax".as_ptr());
+    let player_anim = field(player, c"itemAnimation".as_ptr());
     if npc_fields
         .iter()
         .chain(&item_fields)
         .any(|(h, _)| h.is_null())
         || [consumable, use_style, pos, net_mode]
+            .iter()
+            .any(|h| h.is_null())
+        || [stack, item_type, prefix, rare, scale]
+            .iter()
+            .any(|h| h.is_null())
+        || [player, player_time, player_time_max, player_anim]
             .iter()
             .any(|h| h.is_null())
         || flags.iter().any(|(h, _)| h.is_null())
@@ -1612,8 +1683,16 @@ pub(super) unsafe extern "C" fn register_extended(
         item_fields,
         consumable,
         use_style,
+        stack,
+        item_type,
+        prefix,
+        rare,
+        scale,
         pos,
         net_mode,
+        player_time,
+        player_time_max,
+        player_anim,
         options,
         flags,
         health,
@@ -1651,6 +1730,7 @@ pub(super) unsafe extern "C" fn register_extended(
         dialogue: Mutex::new((Vec::new(), 0)),
         natural_spawned: AtomicBool::new(false),
         ai_observed: AtomicBool::new(false),
+        defaults_observed: AtomicBool::new(false),
     });
     let mut entry = Registered {
         npc: Box::new(NpcEntry {

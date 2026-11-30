@@ -66,15 +66,23 @@ mod 里填对 `use_style` 编号，再配 `set_item_attack` 指定弹幕，短�
 ### 1. 短剑（useStyle = 3）
 
 短剑的核心是 `useStyle = 3`（刺击动画）+ 近距离接触伤害，通常不射弹幕。
-照抄原版短剑 Item 946 的配置（`useAnimation=22, useTime=22, damage=10, knockBack=5`）：
+照抄原版短剑 Item 946 的配置（`useAnimation=22, useTime=22, damage=10, knockBack=5`）。
+原版短剑还带 **`holdStyle = 2`**（持握姿势），缺了它手臂会按普通挥砍播，看起来
+"动作不对"——加载器从 0.1.83 起在 `use_style == 3` 时自动补 `holdStyle = 2`，
+mod 侧不用填。
+
+另一个容易踩的坑是**贴图尺寸**：`Player.ItemCheck_GetMeleeHitbox`
+（`Source-1.4.5.8/PC/Terraria/Player.cs:45489`）用 `heldItemFrame.Width` 起算判定框，
+`useStyle == 3` 再乘 1.4。原版短剑贴图是 32×32，所以 16×16 的自制短剑判定长度只有
+原版一半，扎起来"特别短"。做短剑请用 32×32（或更大）的贴图。
 
 ```rust
 context.register_item(ItemSpec {
     name: c"PrismShiv",
     display: c"棱光短剑",
     tooltip: Some(c"快速刺击的近战短剑"),
-    width: 16,
-    height: 16,
+    width: 32,
+    height: 32,
     rgba: &rgba,
     options: ItemOptions {
         use_style: 3,          // 短剑刺击
@@ -131,6 +139,10 @@ context.set_item_attack(
 
 ## 已知边界
 
+- **`consumable` 由加载器自己扣**：原版只在 `Player.ItemCheck` 里
+  `itemTime == itemTimeMax` 时才扣 stack，自定义物品的使用走内核回调、永远到不了
+  那段分支，所以 0.1.83 起改由加载器在 `used()` 里扣，并把 `Item.consumable` 置
+  false 防止双扣。看日志 `Item <名字>: consumed, stack <前> -> <后>` 确认。
 - **工具类**（pick / axe / hammer）的 `useStyle` 会被 loader 写死成 1，`use_style`
   对它无效；这是有意设计（工具必须用挥砍动作），不是 bug。
 - **`useStyle = 0` 的物品**只有在有 `heal_life` / `heal_mana` / `buff_id` /

@@ -17,13 +17,15 @@ const KNIFE_BOLT: &std::ffi::CStr = c"TestKnifeBolt";
 
 fn init(context: &Context<'_>) -> InitResult {
     // 1. 短剑：useStyle=3 刺击，纯接触伤害，不射弹幕。
+    // 贴图用 32x32 是为了对上原版短剑的判定长度：近战判定框宽度取自贴图帧宽
+    // （Player.ItemCheck_GetMeleeHitbox 用 heldItemFrame.Width），16x16 会比原版短一半。
     context.register_item(ItemSpec {
         name: SHIV,
         display: c"测试短剑",
         tooltip: Some(c"useStyle=3 刺击，验证短剑动作"),
-        width: 16,
-        height: 16,
-        rgba: &sprite(c"shiv"),
+        width: 32,
+        height: 32,
+        rgba: &sprite32(c"shiv"),
         options: ItemOptions {
             use_style: 3,
             use_ticks: 22,
@@ -99,6 +101,21 @@ fn init(context: &Context<'_>) -> InitResult {
     )?;
 
     Ok(())
+}
+
+/// 16x16 的短剑贴图按最近邻放大到 32x32：近战判定框宽度取自贴图帧宽，放大
+/// 后才能对上原版短剑的刺击长度。
+fn sprite32(kind: &std::ffi::CStr) -> [u8; 32 * 32 * 4] {
+    let source = sprite(kind);
+    let mut rgba = [0; 32 * 32 * 4];
+    for y in 0..32 {
+        for x in 0..32 {
+            let src = (((y / 2) * 16 + (x / 2)) * 4) as usize;
+            let dst = ((y * 32 + x) * 4) as usize;
+            rgba[dst..dst + 4].copy_from_slice(&source[src..src + 4]);
+        }
+    }
+    rgba
 }
 
 fn sprite(kind: &std::ffi::CStr) -> [u8; 16 * 16 * 4] {
