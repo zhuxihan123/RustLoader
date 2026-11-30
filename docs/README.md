@@ -14,6 +14,7 @@
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |
 | 让 GPT 帮忙做设计/评审 | [gpt-brief.md](gpt-brief.md)（整段复制即可） |
+| 看模型之间的交接记录 | [../handoff/README.md](../handoff/README.md)（命名规则与索引） |
 
 机器可读的能力表在 [capabilities.json](capabilities.json)，AI 可以直接读取它来决定能调用哪些 API。
 

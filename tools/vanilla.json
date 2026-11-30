@@ -1,0 +1,13 @@
+{
+  "comment": "原版名字 -> ID。item 为物品 ID，tile 为图格 ID，npc 为 NPC ID。数值取自 _extract/1.4.6源码/PE/dump.cs，只收录第一批用到的条目；缺失时报错并提示在此补充。",
+  "item": {
+    "wood": 9
+  },
+  "tile": {
+    "work_bench": 18
+  },
+  "npc": {
+    "blue_slime": 1,
+    "angler": 369
+  }
+}
