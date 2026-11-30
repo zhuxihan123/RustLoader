@@ -226,7 +226,6 @@ struct Menu {
     draw_rect: DrawRect,
     draw_text: DrawText,
     row_tex: Handle,
-    edge_tex: Handle,
     create_tex: unsafe extern "C" fn(c_int, c_int, c_int, *mut u8, usize) -> Handle,
     panel_tex: Handle,
     icon: Handle,
@@ -467,9 +466,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mut row_pixel = [ROW_BG.r, ROW_BG.g, ROW_BG.b, ROW_BG.a];
     let row_tex = create_tex(1, 1, 4, row_pixel.as_mut_ptr(), row_pixel.len());
     trace(&format!("menu: row texture={:#x}", row_tex as usize));
-    let mut edge_pixel = [EDGE_BG.r, EDGE_BG.g, EDGE_BG.b, EDGE_BG.a];
-    let edge_tex = create_tex(1, 1, 4, edge_pixel.as_mut_ptr(), edge_pixel.len());
-    trace(&format!("menu: edge texture={:#x}", edge_tex as usize));
     let mut panel_pixel = [PANEL_BG.r, PANEL_BG.g, PANEL_BG.b, PANEL_BG.a];
     let panel_tex = create_tex(1, 1, 4, panel_pixel.as_mut_ptr(), panel_pixel.len());
     trace(&format!("menu: panel texture={:#x}", panel_tex as usize));
@@ -482,15 +478,14 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     // Managed objects: without a GC root the collector frees them between world
     // sessions, which shows up as a vanishing row and a native crash.
     let mut rooted = 0;
-    for texture in [row_tex, edge_tex, panel_tex, icon_tex] {
+    for texture in [row_tex, panel_tex, icon_tex] {
         if texture.is_null() {
             continue;
         }
         if let Some(root) = super::patchlib_object_root {
-            if let Some(handle) = root(texture) {
-                if !handle.is_null() {
-                    rooted += 1;
-                }
+            let handle = root(texture);
+            if !handle.is_null() {
+                rooted += 1;
             }
         }
     }
@@ -512,7 +507,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         draw_rect,
         draw_text,
         row_tex,
-        edge_tex,
         create_tex,
         panel_tex,
         icon: icon_tex,
@@ -636,12 +630,11 @@ unsafe fn draw_menu() {
         // Seventh row, placed just under the vanilla list.
         // Keep most of the row inside the vanilla panel: taps below the panel
         // are treated as "clicked outside" and close the pause menu.
-        let w = width * 27 / 100;
-        let h = height * 7 / 100;
+        let w = width * 26 / 100;
+        let h = height * 6 / 100;
         let x = (width - w) / 2;
-        let y = height * 77 / 100;
+        let y = height * 76 / 100;
         let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
-        let bg = if inside { ROW_BG_HOT } else { ROW_BG };
         let row_tex = ensure_row_tex(menu.create_tex, w, h);
         if !row_tex.is_null() {
             (menu.draw_rect)(batch, row_tex, Rect { x, y, w, h }, WHITE);
