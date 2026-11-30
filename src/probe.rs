@@ -641,14 +641,11 @@ impl Rect {
 }
 
 fn settings_entry(width: i32, height: i32) -> Rect {
-    // Same width as the vanilla pause-menu rows: what the player sees is what
-    // the hit test uses, otherwise taps on the visible ends of the bar miss.
-    let panel = panel_rect(width, height);
-    let inset = (height / 55).max(2);
+    let w = width * 27 / 100;
     Rect {
-        x: panel.x + inset,
+        x: (width - w) / 2,
         y: height * 83 / 100,
-        w: panel.w - inset * 2,
+        w,
         h: height * 10 / 100,
     }
 }
@@ -660,12 +657,16 @@ fn touch_pad() -> i32 {
 }
 
 fn entry_touch(width: i32, height: i32) -> Rect {
+    // The visible row stays small, but the whole width of the pause-menu card
+    // at that height accepts the tap: fingers land well outside the drawn row.
     let rect = settings_entry(width, height);
+    let panel = panel_rect(width, height);
+    let inset = (height / 55).max(2);
     let pad = touch_pad();
     Rect {
-        x: rect.x - pad,
+        x: panel.x + inset - pad,
         y: rect.y - pad,
-        w: rect.w + pad * 2,
+        w: panel.w - inset * 2 + pad * 2,
         h: rect.h + pad * 2,
     }
 }
