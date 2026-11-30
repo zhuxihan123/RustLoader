@@ -535,13 +535,7 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
 }
 
 unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
-    operate(manifest, |manifest, id, mods| {
-        // 加载器自己的初始化：TEFKernel 也会对加载器包本身调用一次 init_mod，
-        // 但这一步之前没有 load_mod 建过条目，所以要在查表之前先处理。
-        if id.to_bytes() == LOADER_ID.as_bytes() {
-            dev_scan(manifest, mods);
-            return Ok(());
-        }
+    operate(manifest, |_manifest, id, mods| {
         let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
         if !module.initialized {
             let pending = recipes::begin(id);
