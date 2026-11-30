@@ -38,11 +38,15 @@
   （那会让游戏内部崩）。
 
 ### 修复
-- **0.1.80 上下文里的 ABI 版本填错了**：`RawContext.abi_version` 之前填的是 mod 在
-  `rustmod.json` 里声明的 `api_version`（照老模板写 `4` 的包会看到「host provides
-  ABI 4」，于是 `require()` 把所有 4 之后的能力都拒了）。现在填加载器自己的
-  `ABI_VERSION`（25）。这个 bug 是回滚探针暴露的：探针注册第一个物品就被拒，
-  根本没走到"注册后再失败"。
+- **0.1.80 把 ABI 协商字段填错（回归，0.1.81 热修）**：`RawContext.abi_version`
+  应该传 mod 在 `rustmod.json` 里声明的 `api_version`（协商版本）。0.1.80 一度把
+  它改成宿主 `ABI_VERSION`（25），导致已发布旧二进制（SDK 0.1.67 的
+  `Context::from_raw` 只接受 4..=24）在进 init 前就被拒，所有既有 Rust 模组初始化
+  失败。0.1.81 恢复 `abi_version = config.api_version`，保留宿主侧
+  `config.api_version <= ABI_VERSION` 校验与逐 owner 计数，并给 init 失败日志补上
+  owner / 清单 ABI / 协商 ABI / 宿主上限 / 返回码。探针当初报「host provides ABI 4」
+  是因为清单声明了 4 却调用 ABI 22/24 能力——把探针清单改成 24 解决，而不是改宿主；
+  混版本验收：宿主 25 给清单 ABI 24 的模组传 24、给 25 的传 25，超过宿主上限在开库前拒绝。
 - **0.1.80 回滚按 owner 数残余**：`rollback()` 注销完不再只看内核返回值，还会数
   注册表里该 owner 剩下的物品/弹幕/配方（含未提交事务），日志写
   `rollback: <id> left items=N projectiles=N recipes=N`，全 0 才是 INFO，否则

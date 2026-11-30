@@ -99,6 +99,9 @@ struct LoadedMod {
     initialized: bool,
     /// 初始化失败且注销未完成：cleanup 已经跑过，下次只重试注销。
     cleanup_pending: bool,
+    /// 模组清单里声明的 api_version：诊断 init 失败时用，也是传给模组的
+    /// RawContext.abi_version（协商版本，不是宿主上限）。
+    declared_abi: c_int,
     _strings: [CString; 4],
     context: RawContextV25,
     info: MultiplayerInfo,
@@ -435,7 +438,8 @@ unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
                 // 与 init_mod 走同一条配方事务：add_item_recipe 只在 pending
                 // 存在且 owner 匹配时才会入队，否则返回 ERROR。
                 let pending = recipes::begin(&cid);
-                if (module.init)(std::ptr::from_ref(&module.context).cast()) == OK {
+                let code = (module.init)(std::ptr::from_ref(&module.context).cast());
+                if code == OK {
                     pending.commit();
                     module.initialized = true;
                     mods.insert(cid.to_bytes().to_vec(), Box::new(module));
@@ -443,15 +447,18 @@ unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
                 } else {
                     drop(pending);
                     (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+                    let mut message = format!(
+                        "dev-scan: init failed for {id}: manifest_api={} negotiated={} host_max={} code={code}",
+                        module.declared_abi, module.declared_abi, ABI_VERSION
+                    );
                     if rollback(&cid, logs_c.as_ptr()).is_empty() {
-                        fail(&format!("dev-scan: init failed for {id}"));
+                        fail(&message);
                     } else {
                         // 注销没完成：模块离开作用域时 Drop 会把库交给隔离区，
                         // 已经注册的回调不会指向被卸载的代码。
                         module.cleanup_pending = true;
-                        fail(&format!(
-                            "dev-scan: init failed for {id}; cleanup incomplete, module kept loaded"
-                        ));
+                        message.push_str("; cleanup incomplete, module kept loaded");
+                        fail(&message);
                     }
                 }
             }
@@ -523,6 +530,7 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
         cleanup,
         initialized: false,
         cleanup_pending: false,
+        declared_abi: config.api_version,
         context: RawContextV25 {
             base: RawContextV24 {
             base: RawContextV23 {
@@ -546,7 +554,8 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
                                                                 base: RawContextV5 {
                                                                     base: RawContext {
                                                                         abi_version:
-                                                                            ABI_VERSION,
+                                                                            config
+                                                                                .api_version,
                                                                         mod_id: strings[0].as_ptr(),
                                                                         private_dir: strings[1]
                                                                             .as_ptr(),
@@ -706,9 +715,28 @@ unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
         }
         if !module.initialized {
             let pending = recipes::begin(id);
-            if (module.init)(std::ptr::from_ref(&module.context).cast()) != OK {
+            let code = (module.init)(std::ptr::from_ref(&module.context).cast());
+            if code != OK {
                 (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+                // 与 dev_scan 对齐：先撤销未提交配方事务，再统计回滚残余，
+                // 这样计数行反映的是撤销完成后的状态。
+                drop(pending);
                 let failed = rollback(id, module._strings[2].as_ptr());
+                // 旧版 SDK 的 export_mod 宏在 abi_version 超范围时会直接返回 -1，
+                // 走不到 init 也就没有 mod 自己的日志；这里把判断依据补上。
+                let message = format!(
+                    "init failed for {}: manifest_api={} negotiated={} host_max={} code={code}",
+                    id.to_string_lossy(),
+                    module.declared_abi,
+                    module.declared_abi,
+                    ABI_VERSION,
+                );
+                write_log(
+                    module._strings[2].as_ptr(),
+                    2,
+                    message.as_ptr(),
+                    message.len(),
+                );
                 if !failed.is_empty() {
                     // 模块仍留在 mods 里，库不会卸载；把"清理未完成"记下来，
                     // 下次加载/卸载时只重试注销，不再跑 init 或 cleanup。
@@ -819,8 +847,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: b"zhuxihan123.rustloader\0".as_ptr().cast(),
-        version_code: 80,
-        version: b"0.1.80\0".as_ptr().cast(),
+        version_code: 81,
+        version: b"0.1.81\0".as_ptr().cast(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),
