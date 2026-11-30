@@ -3,6 +3,29 @@
 所有结论以 Android arm64 真机为准。宿主上的 `cargo test` 只能验证纯逻辑
 （Windows 缺 `dlltool.exe`，链接测试会失败）。
 
+## 一键（推荐）
+
+仓库根目录：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\device-test.ps1 -ModId zhuxihan123.rustloader.test.api-combat
+```
+
+或双击 `tools\device-test.bat`，把模组包 ID 当第一个参数（可省略，省略时只抓
+logcat）。流程：查设备 → 清空 logcat（给了 `-ModId` 时同时删旧的
+`rustloader.log`）→ 启动游戏 `com.and.games505.Terraria` → 等 45 秒 → 抓 logcat 和模组日志 →
+`tools/triage_log.py` 分诊 → 绿/红。产物在 `artifacts/device-test/<时间>/`，
+红时附 `screenshot.png`。
+
+脚本只负责启动和取证；进游戏后的点击、走到指定场景仍需手动完成。
+
+只分诊已有日志：
+
+```powershell
+python tools/triage_log.py <logcat.txt> <rustloader.log>
+python tools/triage_log.py --strict <...>   # 有 panic/loader 错误时退出码 1
+```
+
 ## 连接
 
 ```powershell
@@ -15,7 +38,7 @@ $adb = 'D:/opencode/platform-tools/adb.exe'
 `adb.log`，先把本次命令的 `TEMP`/`TMP` 指到可写目录：
 
 ```powershell
-$env:TEMP = 'D:\opencode\_tmp\rustloader-tools\adb-temp'
+$env:TEMP = 'D:\opencode\RustLoader\artifacts\adb-temp'
 $env:TMP  = $env:TEMP
 ```
 

@@ -46,8 +46,8 @@
     {
       "id": "device-test-tool",
       "title": "一键真机测试：查设备、拉日志、自动分诊",
-      "status": "todo",
-      "note": "把“装包→进游戏→复现→抓日志→人工看”压成一条命令，失败自动截图；真机仍是唯一验收依据。"
+      "status": "done",
+      "note": "tools/device-test.ps1（.bat 双击）：查设备→清日志→启动→抓 logcat 与 rustloader.log→分诊→红/绿+失败截图，产物在 artifacts/device-test/。"
     },
     {
       "id": "sim",

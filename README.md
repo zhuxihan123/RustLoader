@@ -84,7 +84,7 @@ src/                   加载器本体（TEFKernel LoaderOps + RawContext 组装
 sdk/                   模组编译期链接的 SDK（rustloader-sdk）
 sdk/src/error.rs       Feature / ModError / ModResult / Capabilities
 examples/              可运行的最小示例（hello、items、combat、npc、event…）
-tools/                 build-android.ps1、gen_capabilities.py、check.ps1
+tools/                 build-android.ps1、gen_capabilities.py、check.ps1、status.py、triage_log.py、device-test.ps1、modc.py
 docs/                  上手、错误、迁移、架构、贡献、真机测试
 ```
 
@@ -105,6 +105,7 @@ docs/                  上手、错误、迁移、架构、贡献、真机测试
 
 ```powershell
 tools\status.bat                      # 看进度：现在到哪了、离正式版还差什么
+tools\device-test.bat <模组ID>        # 一键真机：启动、抓日志、分诊、红/绿
 pwsh -File .\tools\check.ps1          # fmt + check + 能力表校验
 pwsh -File .\tools\build-android.ps1 -Ndk 'D:\NDK' -KernelLib 'D:\TEFKernel.dll'
 ```

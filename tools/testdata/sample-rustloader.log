@@ -1,0 +1,5 @@
+[INFO] capabilities: ABI 24 (33/33 features)
+[INFO] mod initialized: example_demo
+[ERROR] register_item rejected (code -2)
+[WARN] kernel lacks recipe hook
+[INFO] cleanup called
