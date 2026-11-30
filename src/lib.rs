@@ -659,6 +659,7 @@ unsafe fn operate(
 unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |manifest, id, mods| {
         log_boot(manifest);
+        npc::probe::install_once(manifest.logs_dir);
         retry_quarantined();
         let owner = id.to_bytes();
         if quarantined_contains(owner) {
@@ -850,8 +851,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: c"zhuxihan123.rustloader".as_ptr(),
-        version_code: 86,
-        version: c"0.1.86".as_ptr(),
+        version_code: 87,
+        version: c"0.1.87".as_ptr(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),
