@@ -787,13 +787,22 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             set(game.local_ai, instance, local_ai);
             return Some(());
         }
-        // 回收条件，对齐 vanilla AI_015_Flails：飞到射程、碰到方块（tile_contact
-        // 把 local_ai[1] 置 2），或者链球已经在飞、玩家又按住按钮（case 1 的
-        // `if (player.controlUseItem) ai[0] = 6`）。
-        let recall = local_ai[1] >= 2.0
-            || dist >= o.range
-            || (o.behavior == Behavior::Flail && local_ai[1] > 0.0 && held);
-        if spin {
+        // Flail 状态机，对齐 vanilla Projectile.AI_015_Flails：
+        //   0 旋转（按住）→ 松手转 1；1 飞行满 10 帧或到射程转 2（自动收回），
+        //   飞行中再按住转 6；6 悬挂（受重力、水平衰减），松手转 4；4 快速收回；
+        //   2 朝玩家收回，被按住转 6，贴近到 16 就消失。
+        // 回旋镖不参与这套状态机，沿用「飞到射程就回收」。
+        if o.behavior == Behavior::Boomerang {
+            if local_ai[1] >= 2.0 || dist >= o.range {
+                if dist < 20.0 {
+                    kill(game, instance);
+                    return None;
+                }
+                set(game.tile, instance, false);
+                set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
+                velocity = owner_pos.minus(pos).toward(15.0);
+            }
+        } else if spin {
             attach(game, entry, instance, owner_pos);
             let direction = aim.minus(owner_pos).toward(local_ai[2].max(12.0));
             velocity = if direction.length() > 0.01 {
@@ -802,21 +811,72 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 Vec2 { x: 12.0, y: 0.0 }
             };
             set(game.tile, instance, o.tile_collide);
-            set(game.local_ai, instance, [0.0_f32, 1.0, 0.0]);
+            // local_ai[0] 从「旋转角度」改成「飞行帧计数」，local_ai[1]=1 表示飞行中，
+            // local_ai[2] 保留抛出速度。
+            set(
+                game.local_ai,
+                instance,
+                [0.0_f32, 1.0, local_ai[2].max(12.0)],
+            );
             report(&entry.owner, b"Flail released");
-        } else if recall {
-            if dist < 20.0 {
+        } else if local_ai[1] == 1.0 {
+            if held {
+                // case 1：飞行中再按住 → 悬挂（速度打两折，之后受重力）
+                set(game.local_ai, instance, [0.0_f32, 6.0, 0.0]);
+                velocity = Vec2 {
+                    x: velocity.x * 0.2,
+                    y: velocity.y * 0.2,
+                };
+                report(&entry.owner, b"Flail held");
+            } else {
+                let frames = local_ai[0] + 1.0;
+                if frames >= 10.0 || dist >= o.range {
+                    // case 1 → case 2：松手后不管也会自己收回
+                    set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
+                    velocity = Vec2 {
+                        x: velocity.x * 0.3,
+                        y: velocity.y * 0.3,
+                    };
+                } else {
+                    set(game.local_ai, instance, [frames, 1.0, local_ai[2]]);
+                }
+            }
+        } else if local_ai[1] == 6.0 {
+            if !held || dist > o.range + 160.0 {
+                // case 6：松手（或者被拉得太远）→ 转 4 快速收回
+                set(game.local_ai, instance, [0.0_f32, 4.0, 0.0]);
+                report(&entry.owner, b"Flail retracting");
+            } else {
+                // 按住期间像原版的 channel 一样把物品使用时间顶上，
+                // 否则 itemTime 归零会让游戏再生成一个链球。
+                keep_held(game, owner);
+                velocity = Vec2 {
+                    x: velocity.x * 0.95,
+                    y: velocity.y + 0.8,
+                };
+            }
+        } else if local_ai[1] == 4.0 {
+            if dist <= 48.0 {
                 kill(game, instance);
                 return None;
             }
-            if local_ai[1] < 2.0 {
-                report(&entry.owner, b"Flail recalled");
+            velocity = owner_pos.minus(pos).toward(48.0);
+        } else if local_ai[1] >= 2.0 {
+            // case 2：朝玩家收回
+            if dist < 16.0 {
+                kill(game, instance);
+                return None;
             }
             set(game.tile, instance, false);
-            set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
-            velocity = owner_pos.minus(pos).toward(15.0);
-        } else if o.behavior == Behavior::Flail {
-            velocity.y = (velocity.y + 0.26).min(14.0);
+            if held {
+                set(game.local_ai, instance, [0.0_f32, 6.0, 0.0]);
+                velocity = Vec2 {
+                    x: velocity.x * 0.2,
+                    y: velocity.y * 0.2,
+                };
+            } else {
+                velocity = owner_pos.minus(pos).toward(16.0);
+            }
         }
     }
     let mut frame = ProjectileFrame {

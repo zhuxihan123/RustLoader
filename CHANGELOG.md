@@ -20,8 +20,10 @@
   `tools/status.py`（进度自查）。
 
 ### 修复
-- **链球（Flail）可以收回了**：对齐原版 `AI_015_Flails`——扔出后再按住使用键，
-  链球会朝玩家回收，而不是停在原地。日志会打印 `Flail recalled`。
+- **链球（Flail）行为对齐原版 `AI_015_Flails`**：扔出后飞满 10 帧或到达射程会
+  自己收回（之前会一直飞出去不回来）；飞行中再按住使用键会悬挂、受重力下坠；
+  从悬挂状态松手会快速抽回。日志会打印 `Flail released` / `Flail held` /
+  `Flail retracting`。
 - 物品内部名只收裸名（字母/数字/下划线，≤64，不能带 `/`）；`modc` 现在会
   自动剥掉 `mod.id/` 前缀，否则真机报 `invalid or duplicate item name`。
 - `dev_scan` 现在走与正常加载一致的配方事务（`recipes::begin/commit`），
