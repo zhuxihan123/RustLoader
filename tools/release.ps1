@@ -18,6 +18,7 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$started = Get-Date
 
 function Step([string]$message) {
     Write-Host ""
@@ -43,7 +44,8 @@ if (-not $SkipGates) {
     if ($LASTEXITCODE -ne 0) { Fail 'check.ps1 失败' }
 
     Step '门禁：工具自测'
-    $python = $env:PYTHON
+    $python = $env:RUSTLOADER_PYTHON
+    if (-not $python) { $python = $env:PYTHON }
     if (-not $python) { $python = 'python' }
     Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'test_*.py' |
         Sort-Object Name |
@@ -60,11 +62,12 @@ if (-not $SkipGates) {
 # ---- 构建 ----
 if (-not $SkipBuild) {
     Step '构建 Android 产物（加载器 + 全部示例）'
-    $buildArgs = @()
-    if ($Ndk) { $buildArgs += @('-Ndk', $Ndk) }
-    if ($KernelLib) { $buildArgs += @('-KernelLib', $KernelLib) }
+    # 具名参数要用哈希表 splat；数组 splat 会按位置传，-KernelLib 会被当成 -Api 的值
+    $buildArgs = @{}
+    if ($Ndk) { $buildArgs['Ndk'] = $Ndk }
+    if ($KernelLib) { $buildArgs['KernelLib'] = $KernelLib }
     & "$PSScriptRoot/build-android.ps1" @buildArgs
-    if ($LASTEXITCODE -ne 0) { Fail 'build-android.ps1 失败' }
+    if (-not $? -or $LASTEXITCODE -ne 0) { Fail 'build-android.ps1 失败' }
 }
 
 $dist = Join-Path $root 'dist'
@@ -81,7 +84,25 @@ if (Test-Path -LiteralPath $loader) {
 
 # ---- 校验和 ----
 Step '生成 SHA256SUMS.txt'
-$zips = Get-ChildItem -LiteralPath $dist -Filter '*.zip' | Sort-Object Name
+# 只收本次要发的包。dist/ 里还留着历史版本的产物，两步过滤：
+#   1) 构建过：只留本次运行写出的文件（-SkipBuild 时无法区分，会给警告）
+#   2) 同族只留最新：RustLoader-api-boss 与 RustLoader-api-boss-0.1.2 算一族
+$candidates = Get-ChildItem -LiteralPath $dist -Filter '*.zip'
+if (-not $SkipBuild) {
+    $candidates = $candidates | Where-Object { $_.LastWriteTime -ge $started }
+}
+else {
+    Write-Host '警告：-SkipBuild 无法区分新旧，dist/ 里已有的包都会计入' -ForegroundColor Yellow
+}
+$families = @{}
+foreach ($zip in $candidates) {
+    $key = $zip.Name -replace '(-\d+\.\d+\.\d+)?-android-arm64\.zip$', ''
+    if (-not $families.ContainsKey($key) -or $zip.LastWriteTime -gt $families[$key].LastWriteTime) {
+        $families[$key] = $zip
+    }
+}
+$zips = @($families.Values | Sort-Object Name)
+if ($zips.Count -eq 0) { Fail 'dist/ 里没有本次构建的包（先跑一次完整发布，别只 -SkipBuild）' }
 $lines = foreach ($zip in $zips) {
     $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "{0}  {1}  {2}" -f $hash, $zip.Name, $zip.Length
@@ -93,7 +114,9 @@ Write-Host "校验和：$sumsPath（$($zips.Count) 个包）"
 
 # ---- 发布说明 ----
 Step "生成 RELEASE-$version.md"
-$python = if ($env:PYTHON) { $env:PYTHON } else { 'python' }
+$python = $env:RUSTLOADER_PYTHON
+if (-not $python) { $python = $env:PYTHON }
+if (-not $python) { $python = 'python' }
 $notesPath = Join-Path $dist "RELEASE-$version.md"
 & $python "$PSScriptRoot/changelog_section.py" $version --out $notesPath
 if ($LASTEXITCODE -ne 0) { Fail "CHANGELOG 里没有 $version 的小节" }

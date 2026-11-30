@@ -72,7 +72,7 @@
       "id": "release-notes",
       "title": "版本号统一、发布说明、仓库地址",
       "status": "done",
-      "note": "CHANGELOG 已切到 0.1.84（第一个测试版），check_versions 保证 Cargo/Info/README/loader_info 四处一致；docs/release-notes.md 写好本版范围、装完先看的三行、六条验收、已知问题与回退方式；已打 tag v0.1.84。GitHub 仓库地址仍待用户提供（release-notes 的链接留空）。"
+      "note": "CHANGELOG 已切到 0.1.84（第一个测试版），check_versions 保证 Cargo/Info/README/loader_info 四处一致；docs/release-notes.md 写好本版范围、装完先看的三行、六条验收、已知问题与回退方式；已打 tag v0.1.84。README 的 CI/协议徽章用相对路径，推到哪个仓库都能直接显示，不需要写死地址。"
     },
     {
       "id": "opensource",

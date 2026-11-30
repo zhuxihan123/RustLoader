@@ -13,10 +13,14 @@ categories = ["game-development"]
 crate-type = ["cdylib"]
 
 [dependencies]
-libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustloader-sdk = { path = "sdk" }
+
+# Android 上用 memdl 从内存加载 .so（绕开 Android 的 dlopen 限制）；
+# 其他平台（开发机自测）才用 libloading。
+[target.'cfg(not(target_os = "android"))'.dependencies]
+libloading = "0.8"
 
 [workspace]
 members = [

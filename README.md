@@ -113,8 +113,8 @@ pwsh -File ./tools/build-android.ps1 -Ndk 'C:/path/to/ndk' -KernelLib 'C:/path/t
 ```powershell
 tools/status.bat                       # 现在到哪了、离正式版还差什么
 pwsh -File ./tools/check.ps1           # fmt + cargo check + 能力表 + 版本 + 清单 ABI
-python tools/test_modc.py              # 六套工具自测（modc / trace / triage / newmod …）
-pwsh -File ./tools/device-test.bat <模组ID>   # 一键真机：启动、抓日志、分诊、红/绿
+python tools/test_modc.py              # 工具自测之一；全部：for f in tools/test_*.py; do python $f; done
+tools\device-test.bat <模组ID>         # 一键真机：启动、抓日志、分诊、红/绿（也可 pwsh -File ./tools/device-test.ps1）
 ```
 
 CI 在 Linux 上跑 `fmt` / `check` / 能力表一致性 / 版本一致性 / 清单 ABI / 工具自测
