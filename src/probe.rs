@@ -1430,7 +1430,13 @@ unsafe fn draw_menu() {
     }
     let mouse_x = FRAME_X.load(Ordering::Relaxed);
     let mouse_y = FRAME_Y.load(Ordering::Relaxed);
-    let batch = menu.batch;
+    // `menu.batch` is the *field* handle; the SpriteBatch instance is its value.
+    let Some(batch) = read_value::<Handle>(menu.batch, ptr::null_mut()) else {
+        return;
+    };
+    if batch.is_null() {
+        return;
+    }
     let draw_rect_fn = menu.draw_rect;
     let draw_text_fn = menu.draw_text;
     let paint = |texture: Handle, x: i32, y: i32, w: i32, h: i32| {
@@ -1463,10 +1469,18 @@ unsafe fn draw_menu() {
             ));
         }
         paint(row_tex, entry.x, entry.y, entry.w, entry.h);
+        let side = entry.h * 3 / 4;
+        paint(
+            menu.icon,
+            entry.x + entry.h / 3,
+            entry.y + (entry.h - side) / 2,
+            side,
+            side,
+        );
         if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
             trace_line(&format!(
                 "draw: entry painted tex={:#x} batch={:#x}",
-                row_tex as usize, menu.batch as usize
+                row_tex as usize, batch as usize
             ));
         }
         if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
