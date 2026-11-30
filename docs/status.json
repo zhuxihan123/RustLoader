@@ -65,7 +65,7 @@
       "id": "install-flow",
       "title": "安装 / 更新 / 卸载流程实测并写文档",
       "status": "doing",
-      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；dev-scan（opt-in 开发目录扫描）已真机跑通 2/2 mod(s) loaded。待验证：新版覆盖旧版、禁用后无残留、失败回滚干净。"
+      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；dev-scan（opt-in 开发目录扫描）已真机跑通 2/2 mod(s) loaded，单次初始化与关开关不加载已确认，禁用同 ID 记为已知限制。待验证：新版覆盖旧版、失败回滚干净。"
     },
     {
       "id": "release-notes",
