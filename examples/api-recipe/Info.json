@@ -1,0 +1,14 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.api-recipe",
+  "name": "Rust API Recipe",
+  "author": "zhuxihan123",
+  "description": "Tests acceptance of a valid recipe and rejection of invalid inputs.",
+  "version": "0.1.0",
+  "versionCode": 1,
+  "dependence": [],
+  "support": {
+    "android": {
+      "arm64": true
+    }
+  }
+}

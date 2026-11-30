@@ -1,0 +1,7 @@
+{
+  "lib_name": "api_combat",
+  "version": "0.1.2",
+  "version_code": 3,
+  "api_version": 24,
+  "multiplayer_safe": false
+}

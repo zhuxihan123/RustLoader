@@ -1,0 +1,524 @@
+//! TEFKernel modloader ABI v1.
+#[cfg(not(target_os = "android"))]
+use libloading::Library;
+use rustloader_sdk::{
+    RawContext, RawContextV10, RawContextV11, RawContextV12, RawContextV13, RawContextV14,
+    RawContextV15, RawContextV16, RawContextV17, RawContextV18, RawContextV19, RawContextV20,
+    RawContextV21, RawContextV22, RawContextV23, RawContextV24, RawContextV5, RawContextV6,
+    RawContextV7, RawContextV8, RawContextV9, ABI_VERSION,
+};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    env::consts::{ARCH, DLL_EXTENSION, DLL_PREFIX, OS},
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    ptr,
+    sync::{Mutex, OnceLock},
+};
+
+mod audio;
+mod items;
+#[cfg(target_os = "android")]
+mod memdl;
+mod npc;
+mod recipes;
+mod weapon;
+
+#[cfg(target_os = "android")]
+use memdl::Library;
+
+const OK: c_int = 0;
+const ERROR: c_int = -1;
+const INVALID: c_int = -2;
+const MISSING: c_int = -3;
+
+#[repr(C)]
+struct Manifest {
+    path: *const c_char,
+    mod_id: *const c_char,
+    private_dir: *const c_char,
+    logs_dir: *const c_char,
+}
+
+#[repr(C)]
+struct MultiplayerInfo {
+    mod_id: *const c_char,
+    is_multiplayer_safe: c_int,
+    version_code: c_int,
+    version: *const c_char,
+}
+
+#[repr(C)]
+struct LoaderInfo {
+    pkg_id: *const c_char,
+    version_code: c_int,
+    version: *const c_char,
+    api_version: c_int,
+    plugin_dependencies_sizes: c_int,
+    plugin_dependencies: *const *const c_char,
+}
+
+// The pointed-to strings are immutable and static.
+unsafe impl Sync for LoaderInfo {}
+
+type ModOperation = unsafe extern "C" fn(*mut Manifest) -> c_int;
+
+#[repr(C)]
+pub struct LoaderOps {
+    load_mod: ModOperation,
+    unload_mod: ModOperation,
+    reload_mod: Option<ModOperation>,
+    init_mod: ModOperation,
+    get_multiplayer_info: unsafe extern "C" fn(*mut Manifest) -> *const MultiplayerInfo,
+    init_ml: extern "C" fn(*mut c_void) -> c_int,
+    cleanup_ml: extern "C" fn(*mut c_void) -> c_int,
+    get_info: extern "C" fn() -> *const LoaderInfo,
+}
+
+type Init = unsafe extern "C" fn(*const RawContext) -> c_int;
+type Cleanup = unsafe extern "C" fn(*const RawContext);
+
+#[derive(Deserialize)]
+struct Config {
+    lib_name: String,
+    version: String,
+    version_code: c_int,
+    api_version: c_int,
+    #[serde(default)]
+    multiplayer_safe: bool,
+}
+
+struct LoadedMod {
+    _library: Library,
+    init: Init,
+    cleanup: Cleanup,
+    initialized: bool,
+    _strings: [CString; 4],
+    context: RawContextV24,
+    info: MultiplayerInfo,
+}
+
+// All pointers refer to immutable strings owned by the same instance.
+// Calls into the native module are serialized by the loader mutex.
+unsafe impl Send for LoadedMod {}
+
+type Mods = HashMap<Vec<u8>, Box<LoadedMod>>;
+
+fn mods() -> &'static Mutex<Mods> {
+    static MODS: OnceLock<Mutex<Mods>> = OnceLock::new();
+    MODS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+unsafe fn mod_id(manifest: &Manifest) -> Result<&CStr, c_int> {
+    if manifest.mod_id.is_null() {
+        return Err(INVALID);
+    }
+    let id = CStr::from_ptr(manifest.mod_id);
+    if id.to_bytes().is_empty() {
+        return Err(INVALID);
+    }
+    Ok(id)
+}
+
+unsafe fn path_text(value: *const c_char) -> Result<String, c_int> {
+    if value.is_null() {
+        return Err(INVALID);
+    }
+    let value = CStr::from_ptr(value).to_str().map_err(|_| INVALID)?;
+    if value.is_empty() {
+        return Err(INVALID);
+    }
+    Ok(value.to_owned())
+}
+
+fn io_error(error: std::io::Error) -> c_int {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        MISSING
+    } else {
+        ERROR
+    }
+}
+
+unsafe extern "C" fn write_log(
+    logs_dir: *const c_char,
+    level: c_int,
+    bytes: *const u8,
+    len: usize,
+) -> c_int {
+    if bytes.is_null() || len > 64 * 1024 {
+        return INVALID;
+    }
+    let Ok(logs_dir) = path_text(logs_dir) else {
+        return INVALID;
+    };
+    let message = std::slice::from_raw_parts(bytes, len);
+    let label = match level {
+        0 => "INFO",
+        1 => "WARN",
+        2 => "ERROR",
+        _ => return INVALID,
+    };
+    let path = Path::new(&logs_dir).join("rustloader.log");
+    let open = || fs::OpenOptions::new().create(true).append(true).open(&path);
+    let file = match open() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(&logs_dir).and_then(|()| open())
+        }
+        result => result,
+    };
+    let message = String::from_utf8_lossy(message);
+    let result =
+        file.and_then(|mut file| file.write_all(format!("[{label}] {message}\n").as_bytes()));
+    match result {
+        Ok(()) => OK,
+        Err(error) => {
+            #[cfg(target_os = "android")]
+            if let Ok(fallback) = CString::new(format!("{logs_dir}: {message} (file log: {error})"))
+            {
+                if __android_log_write(level + 4, c"RustLoader".as_ptr(), fallback.as_ptr()) > 0 {
+                    return OK;
+                }
+            }
+            io_error(error)
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[link(name = "log")]
+extern "C" {
+    fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+}
+
+fn library_path(private_dir: &Path, name: &str) -> Result<PathBuf, c_int> {
+    let arch = match ARCH {
+        "x86_64" => "x64",
+        "x86" => "x86",
+        "aarch64" => "arm64",
+        "arm" => "arm",
+        _ => return Err(INVALID),
+    };
+    let dir = private_dir.join("lib");
+    let specific = dir.join(format!("{DLL_PREFIX}{name}.{OS}.{arch}.{DLL_EXTENSION}"));
+    match specific.metadata() {
+        Ok(_) => specific.canonicalize().map_err(io_error),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir
+            .join(format!("{DLL_PREFIX}{name}.{OS}.{DLL_EXTENSION}"))
+            .canonicalize()
+            .map_err(io_error),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
+unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
+    let config_path = path_text(manifest.path)?;
+    let private_dir = path_text(manifest.private_dir)?;
+    let data = fs::read(config_path).map_err(io_error)?;
+    let config: Config = serde_json::from_slice(&data).map_err(|_| INVALID)?;
+    if !(2..=ABI_VERSION).contains(&config.api_version)
+        || config.version_code < 1
+        || config.version.trim().is_empty()
+        || config.lib_name.is_empty()
+        || !config
+            .lib_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(INVALID);
+    }
+    let version = CString::new(config.version).map_err(|_| INVALID)?;
+    let logs_dir =
+        if manifest.logs_dir.is_null() || CStr::from_ptr(manifest.logs_dir).to_bytes().is_empty() {
+            CString::new(
+                Path::new(&private_dir)
+                    .join("logs")
+                    .to_string_lossy()
+                    .as_bytes(),
+            )
+            .map_err(|_| INVALID)?
+        } else {
+            CStr::from_ptr(manifest.logs_dir).to_owned()
+        };
+    let path = library_path(Path::new(&private_dir), &config.lib_name)?;
+    let strings = [
+        id.to_owned(),
+        CString::new(private_dir).map_err(|_| INVALID)?,
+        logs_dir,
+        version,
+    ];
+    let log_failure = |message: &str| {
+        write_log(strings[2].as_ptr(), 2, message.as_ptr(), message.len());
+    };
+    let library = Library::new(&path).map_err(|error| {
+        log_failure(&format!("could not open {}: {error}", path.display()));
+        ERROR
+    })?;
+    let init = *library.get::<Init>(b"rust_mod_init\0").map_err(|error| {
+        log_failure(&format!("missing rust_mod_init: {error}"));
+        INVALID
+    })?;
+    let cleanup = *library
+        .get::<Cleanup>(b"rust_mod_cleanup\0")
+        .map_err(|error| {
+            log_failure(&format!("missing rust_mod_cleanup: {error}"));
+            INVALID
+        })?;
+    Ok(LoadedMod {
+        _library: library,
+        init,
+        cleanup,
+        initialized: false,
+        context: RawContextV24 {
+            base: RawContextV23 {
+            base: RawContextV22 {
+            base: RawContextV21 {
+            base: RawContextV20 {
+            base: RawContextV19 {
+            base: RawContextV18 {
+                base: RawContextV17 {
+                    base: RawContextV16 {
+                        base: RawContextV15 {
+                            base: RawContextV14 {
+                                base: RawContextV13 {
+                                    base: RawContextV12 {
+                                        base: RawContextV11 {
+                                            base: RawContextV10 {
+                                                base: RawContextV9 {
+                                                    base: RawContextV8 {
+                                                        base: RawContextV7 {
+                                                            base: RawContextV6 {
+                                                                base: RawContextV5 {
+                                                                    base: RawContext {
+                                                                        abi_version: config
+                                                                            .api_version,
+                                                                        mod_id: strings[0].as_ptr(),
+                                                                        private_dir: strings[1]
+                                                                            .as_ptr(),
+                                                                        logs_dir: strings[2]
+                                                                            .as_ptr(),
+                                                                        log: write_log,
+                                                                        register_stack_weapon:
+                                                                            weapon::register,
+                                                                        add_recipe: recipes::queue,
+                                                                        register_npc: npc::register,
+                                                                        register_extended_npc:
+                                                                            npc::register_extended,
+                                                                    },
+                                                                    set_town_dialogue:
+                                                                        npc::set_town_dialogue,
+                                                                },
+                                                                set_town_arrival:
+                                                                    npc::town_arrival::enable,
+                                                            },
+                                                            set_town_shop: npc::town_shop::enable,
+                                                        },
+                                                        set_town_preferences:
+                                                            npc::town_mood::enable,
+                                                    },
+                                                    set_npc_attack: npc::npc_attack::enable,
+                                                },
+                                                set_boss_dash: npc::npc_attack::enable_dash,
+                                            },
+                                            set_npc_action: npc::npc_action::enable,
+                                        },
+                                        set_npc_chain: npc::npc_chain::enable,
+                                        set_boss_laser: npc::npc_laser::enable,
+                                    },
+                                    set_beam_pattern: npc::npc_laser::enable_pattern,
+                                    set_boss_parts: npc::npc_chain::enable_parts,
+                                },
+                                set_boss_health_bar: npc::npc_chain::enable_bar,
+                            },
+                            configure_sound: audio::configure,
+                            play_sound: audio::play,
+                        },
+                        register_tool: weapon::register_tool,
+                    },
+                    register_event: npc::world_event::register,
+                },
+                set_event_rules: npc::world_event::set_rules,
+            },
+            set_event_end: npc::world_event::set_end,
+            },
+            set_event_visuals: npc::world_event::set_visuals,
+            },
+            set_event_icon: npc::world_event::set_icon,
+            },
+            register_item: items::register,
+            add_item_recipe: recipes::queue_item,
+            },
+            set_item_attack: items::combat::set_attack,
+            set_item_equipment: items::combat::set_equipment,
+            set_accessory_texture: items::armor_visual::set_accessory,
+            set_armor_texture: items::armor_visual::set_texture,
+            set_armor_set: items::combat::set_armor_set,
+            },
+            register_projectile: items::player_projectile::register,
+            bind_projectile: items::player_projectile::bind,
+            set_equip_effect: items::combat::set_effect,
+            set_armor_set_effect: items::combat::set_set_effect,
+            set_ammo_group: items::ammo_group::configure,
+        },
+        info: MultiplayerInfo {
+            mod_id: strings[0].as_ptr(),
+            is_multiplayer_safe: config.multiplayer_safe as c_int,
+            version_code: config.version_code,
+            version: strings[3].as_ptr(),
+        },
+        _strings: strings,
+    })
+}
+
+unsafe fn operate(
+    manifest: *mut Manifest,
+    operation: impl FnOnce(&Manifest, &CStr, &mut Mods) -> Result<(), c_int>,
+) -> c_int {
+    let Some(manifest) = manifest.as_ref() else {
+        return INVALID;
+    };
+    let Ok(id) = mod_id(manifest) else {
+        return INVALID;
+    };
+    let Ok(mut mods) = mods().try_lock() else {
+        return ERROR;
+    };
+    operation(manifest, id, &mut mods).err().unwrap_or(OK)
+}
+
+unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
+    operate(manifest, |manifest, id, mods| {
+        if !mods.contains_key(id.to_bytes()) {
+            let module = open_mod(manifest, id).map_err(|code| {
+                if let Ok(directory) = path_text(manifest.private_dir) {
+                    if let Ok(logs) = CString::new(
+                        Path::new(&directory)
+                            .join("logs")
+                            .to_string_lossy()
+                            .as_bytes(),
+                    ) {
+                        let message =
+                            format!("load_mod failed for {} (code {code})", id.to_string_lossy());
+                        write_log(logs.as_ptr(), 2, message.as_ptr(), message.len());
+                    }
+                }
+                code
+            })?;
+            mods.insert(id.to_bytes().to_vec(), Box::new(module));
+        }
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
+    operate(manifest, |_, id, mods| {
+        let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
+        if !module.initialized {
+            let pending = recipes::begin(id);
+            if (module.init)(std::ptr::from_ref(&module.context).cast()) != OK {
+                (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+                items::remove(id);
+                weapon::remove(id);
+                npc::remove(id);
+                audio::remove(id);
+                npc::world_event::remove(id);
+                return Err(ERROR);
+            }
+            pending.commit();
+            module.initialized = true;
+        }
+        Ok(())
+    })
+}
+
+impl Drop for LoadedMod {
+    fn drop(&mut self) {
+        if self.initialized {
+            unsafe { (self.cleanup)(std::ptr::from_ref(&self.context).cast()) };
+            recipes::remove(&self._strings[0]);
+            audio::remove(&self._strings[0]);
+            npc::world_event::remove(&self._strings[0]);
+        }
+    }
+}
+
+unsafe extern "C" fn unload_mod(manifest: *mut Manifest) -> c_int {
+    operate(manifest, |_, id, mods| {
+        if !items::remove(id) || !npc::remove(id) || !weapon::remove(id) {
+            return Err(ERROR);
+        }
+        mods.remove(id.to_bytes()).ok_or(MISSING)?;
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn multiplayer_info(manifest: *mut Manifest) -> *const MultiplayerInfo {
+    let Some(manifest) = manifest.as_ref() else {
+        return ptr::null();
+    };
+    let Ok(id) = mod_id(manifest) else {
+        return ptr::null();
+    };
+    let Ok(mods) = mods().try_lock() else {
+        return ptr::null();
+    };
+    mods.get(id.to_bytes())
+        .map_or(ptr::null(), |module| &module.info)
+}
+
+extern "C" fn init_loader(_: *mut c_void) -> c_int {
+    OK
+}
+
+extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
+    let Ok(mut mods) = mods().try_lock() else {
+        return ERROR;
+    };
+    if mods.keys().any(|id| {
+        let id = CString::new(id.as_slice()).unwrap();
+        !items::remove(&id) || !npc::remove(&id) || !weapon::remove(&id)
+    }) {
+        return ERROR;
+    }
+    if !items::ammo_group::shutdown()
+        || !items::player_projectile::shutdown()
+        || !items::armor_visual::shutdown()
+        || !items::combat::shutdown()
+        || !audio::shutdown()
+        || !npc::shutdown()
+        || weapon::shutdown() != OK
+    {
+        return ERROR;
+    }
+    mods.clear();
+    recipes::shutdown()
+}
+
+extern "C" fn loader_info() -> *const LoaderInfo {
+    static INFO: LoaderInfo = LoaderInfo {
+        pkg_id: b"zhuxihan123.rustloader\0".as_ptr().cast(),
+        version_code: 67,
+        version: b"0.1.67\0".as_ptr().cast(),
+        api_version: 1,
+        plugin_dependencies_sizes: 0,
+        plugin_dependencies: ptr::null(),
+    };
+    &INFO
+}
+
+#[no_mangle]
+pub extern "C" fn ml_create() -> *const LoaderOps {
+    static OPS: LoaderOps = LoaderOps {
+        load_mod,
+        unload_mod,
+        reload_mod: None,
+        init_mod,
+        get_multiplayer_info: multiplayer_info,
+        init_ml: init_loader,
+        cleanup_ml: cleanup_loader,
+        get_info: loader_info,
+    };
+    &OPS
+}

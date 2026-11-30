@@ -1,0 +1,7 @@
+{
+  "lib_name": "api_town",
+  "version": "0.1.5",
+  "version_code": 6,
+  "api_version": 9,
+  "multiplayer_safe": false
+}

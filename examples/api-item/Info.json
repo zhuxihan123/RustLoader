@@ -1,0 +1,10 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.api-item",
+  "name": "Rust API Items",
+  "author": "zhuxihan123",
+  "description": "Tests materials, consumables, and melee items.",
+  "version": "0.1.0",
+  "versionCode": 1,
+  "dependence": [],
+  "support": { "android": { "arm64": true } }
+}

@@ -1,0 +1,39 @@
+[package]
+name = "rustloader"
+version = "0.1.67"
+edition = "2021"
+authors = ["zhuxihan123"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustloader-sdk = { path = "sdk" }
+
+[workspace]
+members = [
+    "sdk",
+    "examples/hello",
+    "examples/stack-weapon",
+    "examples/api-lifecycle",
+    "examples/api-recipe",
+    "examples/api-failure",
+    "examples/api-npc",
+    "examples/api-boss",
+    "examples/api-town",
+    "examples/api-natural",
+    "examples/api-segment",
+    "examples/api-laser",
+    "examples/api-grid",
+    "examples/api-twin-member",
+    "examples/api-twins",
+    "examples/api-event",
+    "examples/api-event-nowave",
+    "examples/api-event-dawn",
+    "examples/api-item",
+    "examples/api-combat",
+]

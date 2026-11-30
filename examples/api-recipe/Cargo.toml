@@ -1,0 +1,12 @@
+[package]
+name = "api-recipe"
+version = "0.1.0"
+edition = "2021"
+authors = ["zhuxihan123"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rustloader-sdk = { path = "../../sdk" }

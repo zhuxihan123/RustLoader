@@ -1,0 +1,8 @@
+{
+  "type": "ModLoader",
+  "file": "rustloader.tefpkg",
+  "icon": { "type": "Default" },
+  "plugins": { "type": "NULL" },
+  "tefkernel": { "minVersion": "1.4.5" }
+}
+

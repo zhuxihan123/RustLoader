@@ -1,0 +1,10 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.api-npc",
+  "name": "Rust API NPC",
+  "author": "zhuxihan123",
+  "description": "Craft a summon item and test a custom slime NPC.",
+  "version": "0.1.2",
+  "versionCode": 3,
+  "dependence": [],
+  "support": { "android": { "arm64": true } }
+}

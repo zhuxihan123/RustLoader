@@ -1,0 +1,7 @@
+{
+  "lib_name": "api_event",
+  "version": "0.1.1",
+  "version_code": 2,
+  "api_version": 18,
+  "multiplayer_safe": false
+}

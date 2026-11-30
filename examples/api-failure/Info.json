@@ -1,0 +1,14 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.api-failure",
+  "name": "Rust API Failure",
+  "author": "zhuxihan123",
+  "description": "Intentionally fails initialization to test rollback and isolation.",
+  "version": "0.1.0",
+  "versionCode": 1,
+  "dependence": [],
+  "support": {
+    "android": {
+      "arm64": true
+    }
+  }
+}

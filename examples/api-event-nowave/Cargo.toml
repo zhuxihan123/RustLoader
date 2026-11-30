@@ -1,0 +1,13 @@
+[package]
+name = "api-event-nowave"
+version = "0.1.0"
+edition = "2021"
+authors = ["zhuxihan123"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rustloader-sdk = { path = "../../sdk" }
+
