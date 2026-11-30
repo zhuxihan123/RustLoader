@@ -4,35 +4,35 @@ version = 4
 
 [[package]]
 name = "api-boss"
-version = "0.1.0"
+version = "0.1.6"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-combat"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-event"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-event-dawn"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-event-nowave"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "api-grid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "api-laser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "api-npc"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "api-segment"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -109,21 +109,21 @@ dependencies = [
 
 [[package]]
 name = "api-town"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-twin-member"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
 
 [[package]]
 name = "api-twins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "hello"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "stack-weapon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]

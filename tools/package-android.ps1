@@ -5,6 +5,9 @@ param(
     [string]$ModOutput = 'RustMod-android-arm64.zip'
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 默认没加载压缩程序集；pwsh 7 里这行也没坏处。
+Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
 $root = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $root 'target/aarch64-linux-android/release'
 if (-not $ModDir) { $ModDir = Join-Path $root 'examples/hello' }
@@ -26,7 +29,8 @@ function Write-Zip($Output, $Entries) {
         } finally {
             $zip.Dispose()
         }
-        [IO.File]::Move($temporary, $Output, $true)
+        if (Test-Path -LiteralPath $Output) { Remove-Item -LiteralPath $Output -Force }
+        [IO.File]::Move($temporary, $Output)
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }

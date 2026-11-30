@@ -205,6 +205,19 @@ def common_files(target: Path, lib_name: str, pkg_id: str, name: str) -> None:
 }}
 """,
     )
+    write(
+        target / "Manifest.json",
+        """{
+  "type": "Mod",
+  "file": "rustmod.json",
+  "parentLoader": "zhuxihan123.rustloader",
+  "resources": "Resources",
+  "modloader": { "type": "null" },
+  "plugins": { "type": "null" },
+  "tefkernel": { "minVersion": "1.4.5" }
+}
+""",
+    )
 
 
 def add_workspace_member(target: Path) -> str | None:

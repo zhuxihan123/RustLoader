@@ -1,0 +1,9 @@
+{
+  "type": "Mod",
+  "file": "rustmod.json",
+  "parentLoader": "zhuxihan123.rustloader",
+  "resources": "Resources",
+  "modloader": { "type": "null" },
+  "plugins": { "type": "null" },
+  "tefkernel": { "minVersion": "1.4.5" }
+}

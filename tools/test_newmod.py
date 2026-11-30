@@ -42,7 +42,7 @@ def main() -> int:
         typed = base / "my-mod"
         result = run(str(typed), "--id", "example.my_mod", "--name", "My Mod")
         check("typed: exit 0", result.returncode == 0)
-        for rel in ("Cargo.toml", "src/lib.rs", "Info.json", "rustmod.json"):
+        for rel in ("Cargo.toml", "src/lib.rs", "Info.json", "rustmod.json", "Manifest.json"):
             check(f"typed: {rel}", (typed / rel).is_file())
         cargo = (typed / "Cargo.toml").read_text(encoding="utf-8")
         check("typed: sdk path", "rustloader-sdk" in cargo)

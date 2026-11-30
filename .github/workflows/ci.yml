@@ -27,3 +27,6 @@ jobs:
 
       - name: capabilities are up to date
         run: python tools/gen_capabilities.py --check
+
+      - name: versions are consistent
+        run: python tools/check_versions.py
