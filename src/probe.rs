@@ -650,6 +650,23 @@ fn settings_entry(width: i32, height: i32) -> Rect {
     }
 }
 
+/// Taps do not land on the exact pixel the row is drawn at, so the touch area
+/// is the drawn row plus a small slack band on every side.
+fn touch_pad() -> i32 {
+    10
+}
+
+fn entry_touch(width: i32, height: i32) -> Rect {
+    let rect = settings_entry(width, height);
+    let pad = touch_pad();
+    Rect {
+        x: rect.x - pad,
+        y: rect.y - pad,
+        w: rect.w + pad * 2,
+        h: rect.h + pad * 2,
+    }
+}
+
 unsafe fn set_mouse_left(value: bool) {
     let setter = MOUSE_LEFT_SETTER.load(Ordering::Relaxed);
     if setter == 0 {
@@ -696,17 +713,31 @@ unsafe fn capture_touch() {
     }
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let entry = settings_entry(width, height);
-    let swallow = open || entry.contains(x, y);
+    let touch = entry_touch(width, height);
+    let back = back_button(width, height);
+    let on_entry = touch.contains(x, y);
+    let on_back = back.contains(x, y);
+    let swallow = open || on_entry || on_back;
     if !swallow {
         return;
     }
     set_mouse_left(false);
     if !SWALLOW_LOGGED.swap(true, Ordering::Relaxed) {
-        let back = back_button(width, height);
         emit(
             &format!(
-                "menu_press x={x} y={y} open={open} entry={},{},{}x{} back={},{},{}x{} swallowed",
-                entry.x, entry.y, entry.w, entry.h, back.x, back.y, back.w, back.h
+                "menu_press x={x} y={y} open={open} entry={},{},{}x{} touch={},{},{}x{} back={},{},{}x{} on_entry={on_entry} on_back={on_back} swallowed",
+                entry.x,
+                entry.y,
+                entry.w,
+                entry.h,
+                touch.x,
+                touch.y,
+                touch.w,
+                touch.h,
+                back.x,
+                back.y,
+                back.w,
+                back.h
             ),
             0,
         );
@@ -788,7 +819,7 @@ unsafe fn draw_menu() {
             0.5,
             -1,
         );
-        if edge && (Rect { x, y, w, h }).contains(mouse_x, mouse_y) {
+        if edge && entry_touch(width, height).contains(mouse_x, mouse_y) {
             PANEL_OPEN.store(true, Ordering::Relaxed);
             emit("menu_row_clicked", 0);
         }

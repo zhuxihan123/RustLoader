@@ -3,8 +3,8 @@
   "name": "RustLoader",
   "author": "zhuxihan123",
   "description": "TEFKernel Rust 原生模组加载器",
-  "version": "0.1.108",
-  "versionCode": 108,
+  "version": "0.1.109",
+  "versionCode": 109,
   "dependence": [],
   "support": {
     "android": {
