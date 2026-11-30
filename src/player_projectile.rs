@@ -787,6 +787,12 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             set(game.local_ai, instance, local_ai);
             return Some(());
         }
+        // 回收条件，对齐 vanilla AI_015_Flails：飞到射程、碰到方块（tile_contact
+        // 把 local_ai[1] 置 2），或者链球已经在飞、玩家又按住按钮（case 1 的
+        // `if (player.controlUseItem) ai[0] = 6`）。
+        let recall = local_ai[1] >= 2.0
+            || dist >= o.range
+            || (o.behavior == Behavior::Flail && local_ai[1] > 0.0 && held);
         if spin {
             attach(game, entry, instance, owner_pos);
             let direction = aim.minus(owner_pos).toward(local_ai[2].max(12.0));
@@ -798,10 +804,13 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
             set(game.tile, instance, o.tile_collide);
             set(game.local_ai, instance, [0.0_f32, 1.0, 0.0]);
             report(&entry.owner, b"Flail released");
-        } else if local_ai[1] >= 2.0 || dist >= o.range {
+        } else if recall {
             if dist < 20.0 {
                 kill(game, instance);
                 return None;
+            }
+            if local_ai[1] < 2.0 {
+                report(&entry.owner, b"Flail recalled");
             }
             set(game.tile, instance, false);
             set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
