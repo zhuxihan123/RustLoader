@@ -36,6 +36,9 @@ python tools/triage_log.py --strict rustloader.log
 `mod_diagnose` 的 `--baseline` 用来做同动作、同长度的对照：一次失败日志 vs 一次成功日志，
 同一类信号计数从 1 变 3 才是线索；只看绝对数量没意义。
 
+`--from-line` / `--to-line` 对**每份输入**都生效，所以行号窗口只给单个复现日志；
+顺手多塞一个 build.log 时，它会提示"只有 N 行，起始行超出范围"，而不是假装没有匹配。
+
 ## 切段：启动标记
 
 0.1.76 起，加载器在每个进程的第一次 `load_mod` 往日志写一行：

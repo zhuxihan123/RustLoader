@@ -25,6 +25,12 @@ def scan(paths, start, end, patterns, context, limit):
     counts = Counter()
     for path in paths:
         lines = read(path)
+        if start > len(lines):
+            print(
+                f"\n{path} | 只有 {len(lines)} 行，起始行 {start} 超出范围"
+                "（行号窗口一般只给单个复现日志，多文件时每份都按同一窗口切）"
+            )
+            continue
         last = min(len(lines), end or len(lines))
         print(f"\n{path} | 行 {start}–{last}")
         matched = []

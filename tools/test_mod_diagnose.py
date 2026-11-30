@@ -102,6 +102,16 @@ def bad_range(directory):
     assert "行号范围" in output, output
 
 
+@case("window-past-file-is-explained")
+def window_past_file(directory):
+    long_log = write(directory, "long.log", [f"line {index}" for index in range(1, 41)])
+    short_log = write(directory, "short.log", ["error[E0308]: one"])
+    code, output = run(long_log, short_log, "--from-line", "30")
+    assert code == 0, output
+    assert "short.log | 只有 1 行，起始行 30 超出范围" in output, output
+    assert "行 30–1" not in output, output
+
+
 def configure_output():
     """控制台沿用系统代码页；被重定向时统一 UTF-8（子进程输出按 UTF-8 解码）。"""
     stream = sys.stdout
