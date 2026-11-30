@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-30",
+  "updated": "2026-12-01",
   "goal": "让个人创作者用 AI 写 mod 时尽量少出错，同时保证性能；验收以真机为准，电脑工具只减少手工；不急于发布，先冻结破坏性变更、打磨到创作者不需要反复适配",
   "required_for_release": [
     "sdk",
@@ -36,7 +36,7 @@
       "id": "device-retest",
       "title": "真机复测 0.1.67 的四个武器",
       "status": "doing",
-      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.84 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。"
+      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.84 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。 2026-12-01 设备日志确认 0.1.84 启动行与 `Summon item defaults: prefix 0 -> 0, rare 0 -> 1, scale 1 -> 1` 已出现；游戏内六条验收仍待人操作。"
     },
     {
       "id": "selftest",
@@ -66,7 +66,7 @@
       "id": "install-flow",
       "title": "安装 / 更新 / 卸载流程实测并写文档",
       "status": "doing",
-      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；TEF 导入仍需手点（手放文件不会被加载，清单在 TEF db）；dev-scan 真机跑通、单次初始化与关开关不加载已确认，禁用同 ID 为已知限制。待验证：0.1.84 覆盖 0.1.83 的升级路径、失败回滚干净（列进 release-notes 已知问题第 6 条）。"
+      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；TEF 导入仍需手点（手放文件不会被加载，清单在 TEF db）；dev-scan 真机跑通、单次初始化与关开关不加载已确认，禁用同 ID 为已知限制。待验证：0.1.84 覆盖 0.1.83 的升级路径、失败回滚干净（列进 release-notes 已知问题第 6 条）。 2026-12-01 从设备拉日志确认：0.1.83 会话之后紧接 0.1.84 会话，两次都 `dev-scan: 3/4 mod(s) loaded` 且无 `init failed`/`cleanup incomplete`，覆盖安装的升级路径有日志级证据；失败回滚的完整真机回合仍未做。"
     },
     {
       "id": "release-notes",
