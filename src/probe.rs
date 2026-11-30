@@ -327,6 +327,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         c"SpriteBatch".as_ptr(),
     );
     let utils = get_type(c"Terraria".as_ptr(), c"Utils".as_ptr());
+    trace("menu: types resolved");
     if main.is_null() || batch_ty.is_null() || utils.is_null() {
         trace("menu: missing Main / SpriteBatch / Utils");
         return None;
@@ -363,13 +364,16 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         c"destinationRectangle".as_ptr(),
         c"color".as_ptr(),
     ];
+    trace("menu: resolving Draw overload");
     let draw_method = named(batch_ty, c"Draw".as_ptr(), 3, rect_args.as_ptr());
+    trace(&format!("menu: draw_method={:#x}", draw_method as usize));
     let text_method =
         weapon::patchlib_type_get_method_by_param_count?(utils, c"DrawBorderString".as_ptr(), 8);
     if draw_method.is_null() || text_method.is_null() {
         trace("menu: missing SpriteBatch.Draw or Utils.DrawBorderString");
         return None;
     }
+    trace("menu: taking native pointers");
     let draw_rect: DrawRect = std::mem::transmute::<Handle, DrawRect>(pointer(draw_method));
     let draw_text: DrawText = std::mem::transmute::<Handle, DrawText>(pointer(text_method));
 
@@ -380,6 +384,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         return None;
     }
 
+    trace("menu: white texture ready, creating strings");
     let (label, label_root) = rooted_string("模组设置")?;
     let (title, title_root) = rooted_string("模组设置")?;
     let (body, body_root) = rooted_string("这里以后列出已加载的模组")?;
@@ -622,6 +627,11 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         let _ = crate::write_log(logs_dir, 2, message.as_ptr(), message.len());
     };
     trace("probe: install_once reached");
+    // A Rust panic unwinds through the FFI frames and takes the game down with
+    // it, so leave the panic message in logcat before anything else runs.
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("PROBE PANIC: {info}");
+    }));
     if INSTALLED.set(()).is_err() {
         trace("probe: install_once skipped (already installed in this process)");
         return;

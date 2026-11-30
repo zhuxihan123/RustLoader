@@ -22,6 +22,11 @@
   `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
 - 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
 
+## 0.1.95（实验构建，2026-12-01）
+
+- 0.1.94 在解析完屏幕/鼠标后仍然崩溃：给菜单安装的每一步都加了阶段日志，
+  并装了 panic hook，Rust panic 会先在 logcat 里打一行 `PROBE PANIC: ...`。
+
 ## 0.1.94（实验构建，2026-12-01）
 
 - 修 0.1.93 第 7 行画不出来的原因：`screenWidth` / `screenHeight` / `mouseX` /
