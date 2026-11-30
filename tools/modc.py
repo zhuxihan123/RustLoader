@@ -269,6 +269,8 @@ class Builder:
         self.data = tomllib.loads(self.text)
         self.report = Report(self.text)
         self.vanilla = load_vanilla()
+        self.mod_id = ""
+        self.mod_name = ""
         self.items: dict[str, dict] = {}
         self.projectiles: dict[str, dict] = {}
         self.recipes: list[dict] = []
@@ -372,6 +374,7 @@ class Builder:
             weapon = item.get("weapon")
             if weapon is not None:
                 self._check_weapon(weapon, f"{path}.weapon", item_id)
+                item["_weapon"] = weapon
             self.items[item_id] = item
 
     def _check_weapon(self, raw, path: str, item_id: str) -> None:
@@ -409,7 +412,6 @@ class Builder:
             speed = as_float(speed, f"{path}.speed", self.report, "speed")
             if speed <= 0:
                 self.report.add(1, f"{path}.speed", "speed 必须大于 0")
-        self.items.setdefault(item_id, {})["_weapon"] = weapon
 
     def _check_projectiles(self) -> None:
         projectiles = self.data.get("projectile", [])
@@ -576,12 +578,11 @@ class Builder:
             return
         target = f"assets/generated/{slug(owner)}.rgba"
         self.assets[target] = (sprite, rgba)
-        self.items.setdefault(owner, {})
-        owner_record = self.items.get(owner) or self.projectiles.get(owner)
-        if owner_record is not None:
-            owner_record["_rgba"] = target
-            owner_record["_width"] = width
-            owner_record["_height"] = height
+        record = self.items.get(owner) or self.projectiles.get(owner)
+        if record is not None:
+            record["_rgba"] = target
+            record["_width"] = width
+            record["_height"] = height
 
     # ---------- 生成 ----------
 
@@ -638,7 +639,7 @@ class Builder:
             add("    )?;")
         for item_id, item in self.items.items():
             weapon = item.get("_weapon")
-            if not weapon:
+            if not weapon or not item.get("_rgba"):
                 continue
             class_name = CLASS_NAMES[weapon.get("class", "melee")]
             add(f"    // weapon {item_id}")
@@ -739,4 +740,9 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     sys.exit(main(sys.argv[1:]))
