@@ -14,7 +14,7 @@ use rustloader_sdk::{
 use std::ffi::CStr;
 
 const GUN: &CStr = c"ConfigBlastBoomerang";
-const BOLT: &CStr = c"ConfigBlastBlade";
+const BOLT: &CStr = c"ConfigBlastBolt";
 
 struct Settings {
     power: i32,
@@ -63,12 +63,14 @@ fn init(context: &Context<'_>) -> InitResult {
     }
 
     // 力度 = 一次发射几发；模式 = 速度 / 散角 / 额外伤害。
-    let (speed, spread, bonus) = match settings.mode.as_str() {
-        "fast" => (19.0, 4.0, 0),
-        "heavy" => (6.5, 30.0, 14),
-        _ => (12.0, 12.0, 4),
+    // 只有 boomerang 支持一次多发，这里用单发 Custom 弹幕：
+    // power 改伤害，mode 改弹速（两者都能在游戏里看出来）。
+    let (speed, bonus) = match settings.mode.as_str() {
+        "fast" => (20.0, 0),
+        "heavy" => (8.0, 14),
+        _ => (13.0, 4),
     };
-    let count = settings.power.clamp(1, 8) as u8;
+    let power = settings.power.clamp(1, 8);
 
     context.register_projectile(
         BOLT,
@@ -76,25 +78,24 @@ fn init(context: &Context<'_>) -> InitResult {
         14,
         &shell_pixels(),
         ProjectileOptions {
-            // 只有 boomerang 行为支持一次多发（loader 在 set_burst 里校验）。
-            behavior: ProjectileBehavior::Boomerang,
-            lifetime: 220,
+            behavior: ProjectileBehavior::Custom,
+            lifetime: 150,
             penetrate: 1,
             tile_collide: true,
-            range: 340.0,
+            range: 460.0,
             ..Default::default()
         },
     )?;
     context.register_item(ItemSpec {
         name: GUN,
-        display: c"调试回旋镖",
-        tooltip: Some(c"一次甩出 power 把回旋镖；mode 改速度与散角"),
+        display: c"调试法杖",
+        tooltip: Some(c"power 改伤害，mode 改弹速"),
         width: 32,
         height: 32,
         rgba: &gun_pixels(),
         options: ItemOptions {
-            use_style: 1,
-            use_ticks: 24,
+            use_style: 5,
+            use_ticks: 22,
             ..Default::default()
         },
         on_use: None,
@@ -102,8 +103,8 @@ fn init(context: &Context<'_>) -> InitResult {
     context.set_item_attack(
         GUN,
         ItemAttack {
-            class: AttackClass::Melee,
-            damage: 14 + bonus,
+            class: AttackClass::Ranged,
+            damage: 8 + power * 3 + bonus,
             knockback: 1.5,
             shoot_speed: speed,
             hide_item: false,
@@ -112,7 +113,6 @@ fn init(context: &Context<'_>) -> InitResult {
         },
     )?;
     context.bind_item_projectile(GUN, BOLT, rustloader_sdk::ProjectileTrigger::NormalUse)?;
-    context.set_projectile_burst(BOLT, count, speed, spread)?;
     context.add_item_recipe(
         GUN,
         1,
