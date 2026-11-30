@@ -210,6 +210,7 @@ type DrawRect = unsafe extern "C" fn(Handle, Handle, Rect, Rgba);
 type DrawText = unsafe extern "C" fn(Handle, Handle, f32, f32, Rgba, f32, f32, f32, i32) -> V2;
 
 static MENU: OnceLock<Option<Menu>> = OnceLock::new();
+static MENU_READ_LOGGED: AtomicBool = AtomicBool::new(false);
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -221,11 +222,11 @@ struct Menu {
     draw_rect: DrawRect,
     draw_text: DrawText,
     white: Handle,
-    screen_w: Handle,
-    screen_h: Handle,
-    mouse_x: Handle,
-    mouse_y: Handle,
-    mouse_left: Handle,
+    screen_w: Slot,
+    screen_h: Slot,
+    mouse_x: Slot,
+    mouse_y: Slot,
+    mouse_left: Slot,
     label: Handle,
     title: Handle,
     body: Handle,
@@ -269,6 +270,45 @@ unsafe fn rooted_string(text: &str) -> Option<(Handle, Handle)> {
     Some((value, kept))
 }
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Missing,
+    Field(Handle),
+    Getter(Handle),
+}
+
+/// Resolve a Main scalar: plain field, IL2CPP backing field, then static getter.
+unsafe fn read_slot(main: Handle, name: &str, trace: &dyn Fn(&str)) -> Option<Slot> {
+    let field = find_field(main, name);
+    if !field.is_null() {
+        return Some(Slot::Field(field));
+    }
+    let named = patchlib_type_get_method_by_param_names?;
+    let getter_name = CString::new(format!("get_{name}")).ok()?;
+    let getter = named(main, getter_name.as_ptr(), 0, ptr::null());
+    if getter.is_null() {
+        trace(&format!("menu: no field and no getter for {name}"));
+        return None;
+    }
+    Some(Slot::Getter(getter))
+}
+
+unsafe fn read_slot_i32(slot: Slot) -> Option<i32> {
+    match slot {
+        Slot::Missing => None,
+        Slot::Field(field) => read_value::<i32>(field, ptr::null_mut()),
+        Slot::Getter(method) => super::weapon::invoke_static(method, &mut 0i32),
+    }
+}
+
+unsafe fn read_slot_bool(slot: Slot) -> Option<bool> {
+    match slot {
+        Slot::Missing => None,
+        Slot::Field(field) => read_value::<bool>(field, ptr::null_mut()),
+        Slot::Getter(method) => super::weapon::invoke_static(method, &mut false),
+    }
+}
+
 unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let trace = |message: &str| {
         let _ = crate::write_log(logs_dir, 2, message.as_ptr(), message.len());
@@ -293,21 +333,25 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     }
 
     let batch_field = get_field(main, c"spriteBatch".as_ptr());
-    let screen_w = find_field(main, "screenWidth");
-    let screen_h = find_field(main, "screenHeight");
-    let mouse_x = find_field(main, "mouseX");
-    let mouse_y = find_field(main, "mouseY");
-    let mouse_left = find_field(main, "mouseLeft");
+    // `screenWidth` / `mouseLeft` and friends are static auto-properties in the
+    // PE build, so the plain field name and the `<name>k__BackingField` name may
+    // both be absent. Fall back to the static getter (`get_screenWidth`) and
+    // invoke it; every step is traced so a failure is visible in the log.
+    let screen_w = read_slot(main, "screenWidth", &trace);
+    let screen_h = read_slot(main, "screenHeight", &trace);
+    let mouse_x = read_slot(main, "mouseX", &trace);
+    let mouse_y = read_slot(main, "mouseY", &trace);
+    let mouse_left = read_slot(main, "mouseLeft", &trace);
     trace(&format!(
-        "menu fields: batch={} screen={}/{} mouse={}/{}/{}",
+        "menu slots: batch={} screen={:?}/{:?} mouse={:?}/{:?}/{:?}",
         !batch_field.is_null(),
-        !screen_w.is_null(),
-        !screen_h.is_null(),
-        !mouse_x.is_null(),
-        !mouse_y.is_null(),
-        !mouse_left.is_null()
+        screen_w.is_some(),
+        screen_h.is_some(),
+        mouse_x.is_some(),
+        mouse_y.is_some(),
+        mouse_left.is_some()
     ));
-    if batch_field.is_null() || screen_w.is_null() || screen_h.is_null() {
+    if batch_field.is_null() || screen_w.is_none() || screen_h.is_none() {
         trace("menu: missing spriteBatch or screen size");
         return None;
     }
@@ -347,11 +391,11 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         draw_rect,
         draw_text,
         white,
-        screen_w,
-        screen_h,
-        mouse_x,
-        mouse_y,
-        mouse_left,
+        screen_w: screen_w.unwrap_or(Slot::Missing),
+        screen_h: screen_h.unwrap_or(Slot::Missing),
+        mouse_x: mouse_x.unwrap_or(Slot::Missing),
+        mouse_y: mouse_y.unwrap_or(Slot::Missing),
+        mouse_left: mouse_left.unwrap_or(Slot::Missing),
         label,
         title,
         body,
@@ -395,14 +439,17 @@ unsafe fn draw_menu() {
     if batch.is_null() {
         return;
     }
-    let width = read_value::<i32>(menu.screen_w, ptr::null_mut()).unwrap_or(0);
-    let height = read_value::<i32>(menu.screen_h, ptr::null_mut()).unwrap_or(0);
+    let width = read_slot_i32(menu.screen_w).unwrap_or(0);
+    let height = read_slot_i32(menu.screen_h).unwrap_or(0);
+    if !MENU_READ_LOGGED.swap(true, Ordering::Relaxed) {
+        emit(&format!("menu_first_draw_{width}x{height}"), 0);
+    }
     if width <= 0 || height <= 0 {
         return;
     }
-    let mouse_x = read_value::<i32>(menu.mouse_x, ptr::null_mut()).unwrap_or(-1);
-    let mouse_y = read_value::<i32>(menu.mouse_y, ptr::null_mut()).unwrap_or(-1);
-    let pressed = read_value::<bool>(menu.mouse_left, ptr::null_mut()).unwrap_or(false);
+    let mouse_x = read_slot_i32(menu.mouse_x).unwrap_or(-1);
+    let mouse_y = read_slot_i32(menu.mouse_y).unwrap_or(-1);
+    let pressed = read_slot_bool(menu.mouse_left).unwrap_or(false);
     let edge = pressed && !CLICK_DOWN.swap(pressed, Ordering::Relaxed);
     if !pressed {
         CLICK_DOWN.store(false, Ordering::Relaxed);

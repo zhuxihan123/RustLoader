@@ -396,6 +396,19 @@ unsafe fn resolve() -> Result<Fields, String> {
     Ok(fields)
 }
 
+/// Invoke a static method with no arguments and copy its return value out.
+/// Used for static auto-properties such as `Main.screenWidth`, which exist as
+/// getters but have no field the loader can read directly.
+pub(super) unsafe fn invoke_static<T: Default>(method: Handle, result: &mut T) -> Option<T> {
+    patchlib_method_invoke_args?(
+        method,
+        ptr::null_mut(),
+        ptr::from_mut(result).cast(),
+        ptr::null_mut(),
+    )
+    .then(|| std::mem::take(result))
+}
+
 unsafe fn address(fields: &[(&CStr, Handle)], name: &CStr, object: Handle) -> Handle {
     let Some((_, field)) = fields.iter().find(|(key, _)| *key == name) else {
         return ptr::null_mut();

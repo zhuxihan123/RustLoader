@@ -22,6 +22,14 @@
   `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
 - 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
 
+## 0.1.94（实验构建，2026-12-01）
+
+- 修 0.1.93 第 7 行画不出来的原因：`screenWidth` / `screenHeight` / `mouseX` /
+  `mouseY` / `mouseLeft` 在原版 PE 里是静态自动属性，没有可读的同名字段，
+  加载器改为回退调用静态 getter（`get_screenWidth` 等）；首次绘制时把
+  解析到的屏幕尺寸写进 `probe.log`（`menu_first_draw_宽x高`）。
+- 屏幕尺寸/鼠标取不到时仍然只写日志、不画，不碰原版菜单。
+
 ## 0.1.93（实验构建，2026-12-01）
 
 - 暂停菜单原型：在 `GUISettingsPauseMenu.Draw` 之后画第 7 行"模组设置"，
