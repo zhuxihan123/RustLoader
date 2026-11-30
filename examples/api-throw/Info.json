@@ -1,0 +1,10 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.api-throw",
+  "name": "Rust API Throw",
+  "author": "zhuxihan123",
+  "description": "Tests shortsword (useStyle 3) and thrown knife (useStyle 1 + custom projectile).",
+  "version": "0.1.0",
+  "versionCode": 1,
+  "dependence": [],
+  "support": { "android": { "arm64": true } }
+}
