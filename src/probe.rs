@@ -2,9 +2,16 @@
 //!
 //! The probe installs *pre/post* hooks that only read state and append a line to
 //! `probe.log`; it never modifies touch state, never skips the original call, and
-//! never calls `Open`/`Close` itself. Its job is to answer one question per
-//! frame: which entry points fire, and in what order, while the player opens the
-//! pause menu, goes into the in-game options and comes back out.
+//! never calls `Open`/`Close` itself.
+//!
+//! Round two answers what round one could not:
+//! * `Main.ingameOptionsWindow` is a static *property*, not a field, so the
+//!   previous field read returned -1. The probe now invokes
+//!   `get_ingameOptionsWindow()`.
+//! * `CursorManager` / `GUISettings*` live in the global namespace, not under
+//!   `Terraria.`, so the type lookup falls back to an empty namespace.
+//! * `DrawInterface_11_IngameOptionsMenu` runs every frame; it is only logged
+//!   while the menu is actually open.
 //!
 //! Contract: `handoff/declarative/27-gpt-contract.md` (passive probe first round).
 //! Remove or feature-gate this module once the wiring is settled.
@@ -16,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -27,7 +34,8 @@ static START: OnceLock<Instant> = OnceLock::new();
 static INSTALLED: OnceLock<()> = OnceLock::new();
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static SEQ: AtomicU64 = AtomicU64::new(0);
-static WINDOW_FIELD: AtomicUsize = AtomicUsize::new(0);
+static GETTER: AtomicUsize = AtomicUsize::new(0);
+static WINDOW: AtomicI32 = AtomicI32::new(-1);
 
 /// Hard stop so a forgotten probe cannot fill the disk.
 const MAX_LINES: u64 = 400_000;
@@ -48,17 +56,27 @@ fn emit(event: &str, object: usize) {
     );
 }
 
+/// Read `Main.ingameOptionsWindow` through its static getter.
 unsafe fn window_state() -> i32 {
-    let field = WINDOW_FIELD.load(Ordering::Relaxed) as Handle;
-    if field.is_null() {
+    let getter = GETTER.load(Ordering::Relaxed) as Handle;
+    if getter.is_null() {
         return -1;
     }
-    let Some(get) = patchlib_field_get_value else {
+    let Some(invoke) = weapon::patchlib_method_invoke_args else {
         return -1;
     };
     let mut value = false;
-    get(field, ptr::null_mut(), ptr::from_mut(&mut value).cast());
-    i32::from(value)
+    if invoke(
+        getter,
+        ptr::null_mut(),
+        ptr::from_mut(&mut value).cast(),
+        ptr::null_mut(),
+    ) {
+        let state = i32::from(value);
+        WINDOW.store(state, Ordering::Relaxed);
+        return state;
+    }
+    WINDOW.load(Ordering::Relaxed)
 }
 
 extern "C" fn on_cursor_update(
@@ -68,19 +86,22 @@ extern "C" fn on_cursor_update(
     _: Handle,
 ) -> bool {
     let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
-    if frame % 60 == 0 {
+    if frame.is_multiple_of(30) {
         emit("cursor_update", object as usize);
     }
     false
 }
 
 extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, _: Handle) -> bool {
-    emit("ingame11_begin", object as usize);
+    // Runs every frame; only interesting while the options window is visible.
+    if unsafe { window_state() } == 1 {
+        emit("ingame11_open", object as usize);
+    }
     false
 }
 
-extern "C" fn on_ingame_end(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
-    emit("ingame11_end", object as usize);
+extern "C" fn on_window_changed(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
+    emit("window_changed", object as usize);
 }
 
 extern "C" fn on_settings_draw(
@@ -89,7 +110,7 @@ extern "C" fn on_settings_draw(
     _: *const c_void,
     _: Handle,
 ) -> bool {
-    emit("guisettings_draw", object as usize);
+    emit("settings_draw", object as usize);
     false
 }
 
@@ -104,7 +125,7 @@ extern "C" fn on_should_ignore(
     _: *const c_void,
     _: Handle,
 ) -> bool {
-    if FRAME.load(Ordering::Relaxed) % 60 == 0 {
+    if FRAME.load(Ordering::Relaxed).is_multiple_of(30) {
         emit("should_ignore_for_world", object as usize);
     }
     false
@@ -148,7 +169,7 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     *LOG.lock().unwrap() = Some(file);
     let _ = START.set(Instant::now());
 
-    let (Some(ty), Some(field)) = (
+    let (Some(ty), Some(_field)) = (
         weapon::patchlib_type_get_type,
         weapon::patchlib_type_get_field,
     ) else {
@@ -164,7 +185,16 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         return;
     };
 
-    let class = |name: &CStr| ty(c"Terraria".as_ptr(), name.as_ptr());
+    // Global-namespace types (CursorManager, GUISettings*) need an empty
+    // namespace; Terraria types resolve first.
+    let class = |name: &CStr| {
+        let found = ty(c"Terraria".as_ptr(), name.as_ptr());
+        if found.is_null() {
+            ty(c"".as_ptr(), name.as_ptr())
+        } else {
+            found
+        }
+    };
     let main = class(c"Main");
     let cursor = class(c"CursorManager");
     let settings = class(c"GUISettings");
@@ -172,10 +202,8 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     let player = class(c"Player");
 
     if !main.is_null() {
-        WINDOW_FIELD.store(
-            field(main, c"ingameOptionsWindow".as_ptr()) as usize,
-            Ordering::Relaxed,
-        );
+        let getter = method(main, c"get_ingameOptionsWindow".as_ptr(), 0);
+        GETTER.store(getter as usize, Ordering::Relaxed);
     }
 
     let mut installed: Vec<&'static str> = Vec::new();
@@ -194,12 +222,20 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     };
 
     try_hook(
+        "window_changed",
+        main,
+        c"set_ingameOptionsWindow",
+        1,
+        on_try_open,
+        Some(on_window_changed),
+    );
+    try_hook(
         "ingame11",
         main,
         c"DrawInterface_11_IngameOptionsMenu",
         0,
         on_ingame_begin,
-        Some(on_ingame_end),
+        None,
     );
     try_hook(
         "cursor_update",
@@ -243,9 +279,10 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     );
 
     let line = format!(
-        "probe installed hooks=[{}] missing=[{}]",
+        "probe installed hooks=[{}] missing=[{}] win={}",
         installed.join(","),
-        missing.join(",")
+        missing.join(","),
+        window_state()
     );
     if let Ok(mut guard) = LOG.lock() {
         if let Some(file) = guard.as_mut() {
