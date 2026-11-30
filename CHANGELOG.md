@@ -4,7 +4,12 @@
 `python tools/check_versions.py` 校验。破坏性变更遵循 `docs/compatibility.md`
 的冻结规则：ABI 只追加、SDK 只加不删。
 
-## 未发布（开发中）
+## 0.1.84（第一个测试版，2026-11-30）
+
+本版是把 0.1.71–0.1.83 的全部改动合并后的第一个可分发测试版：链球/回旋镖行为、
+弹幕自算碰撞、结构化错误与能力协商、回滚与隔离区、dev-scan、声明的 ABI 回归热修、
+召唤物去重与消耗、短剑持握、以及作者侧工具（`modc`、`check_abi`、`triage_log`）。
+面向测试者的说明（装什么、怎么验、已知问题）见 `docs/release-notes.md`。
 
 ### 新增
 - **召唤物消耗改为加载器自己扣（0.1.83）**：0.1.82 给召唤物品标
@@ -24,6 +29,14 @@
   物品的使用由内核回调驱动，那段永远不满足。现在 `used()` 回调里自己扣 `stack`，
   扣到 0 时把 `type`/`prefix` 清零，并写 `Item <名字>: consumed, stack <前> -> <后>`；
   `consumable` 字段同时置 false，避免原版分支真的跑起来时扣两次。
+- **短剑贴图过小时注册期告警（0.1.84）**：近战判定框宽度取自贴图帧宽
+  （`Player.ItemCheck_GetMeleeHitbox`），原版短剑贴图 32×32；`useStyle = 3` 的
+  自定义物品用 16×16 贴图时判定长度只有原版一半，表现是"扎不到"。加载器不改数据，
+  只在注册时打一条 WARN：`Item <名字>: shortsword art is 16x16 ... reach will be short`。
+- **`tools/check_abi.py`：清单 ABI 与代码所需能力一致性检查（0.1.84）**：从 SDK
+  源码解析 `Feature::required_abi` 与 `Context` 方法的 `require` 门，扫描 mod 源码里
+  的调用，若 `rustmod.json` 的 `api_version` 低于代码所需 ABI 就报错——这正是之前
+  "清单写 4、代码调 ABI 24 能力" 那类假故障的来源。已接入 `tools/check.ps1`。
 - **短剑照原版补 `holdStyle`（0.1.83）**：原版短剑（Item 946/4707）是
   `useStyle = 3` + `holdStyle = 2` + `useAnimation = 22` + `useTime = 22` +
   `knockBack = 5`；我们之前只设了 `useStyle`，缺少持握姿势，动作按普通挥砍播。

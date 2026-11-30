@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "rustloader"
-version = "0.1.83"
+version = "0.1.84"
 dependencies = [
  "libloading",
  "rustloader-sdk",

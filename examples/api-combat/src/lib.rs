@@ -1,7 +1,8 @@
 use rustloader_sdk::{
     export_mod, AccessoryLayer, ArmorTextureLayer, AttackClass, Context, EquipBonus, EquipFrame,
-    EquipmentSlot, InitResult, ItemAttack, ItemEquipment, ItemIngredient, ItemOptions, ItemSpec,
-    ProjectileBehavior, ProjectileFrame, ProjectileHit, ProjectileOptions, ProjectileTrigger,
+    EquipmentSlot, Feature, InitResult, ItemAttack, ItemEquipment, ItemIngredient, ItemOptions,
+    ItemSpec, ProjectileBehavior, ProjectileFrame, ProjectileHit, ProjectileOptions,
+    ProjectileTrigger,
 };
 use std::ffi::CStr;
 
@@ -404,7 +405,8 @@ fn add_custom_attacks(context: &Context<'_>) -> InitResult {
                 ProjectileTrigger::NormalUse
             },
         )?;
-        if behavior == ProjectileBehavior::Boomerang {
+        // 三发扇形是 ABI 25 才有的能力：老加载器上降级成单发，不要因此拒绝加载（清单仍声明 24）。
+        if behavior == ProjectileBehavior::Boomerang && context.supports(Feature::ProjectileBurst) {
             // 一次三发、扇形 24 度、飞行/回收速度 16。
             context.set_projectile_burst(name, 3, 16.0, 24.0)?;
         }

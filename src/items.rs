@@ -202,6 +202,19 @@ pub(super) unsafe extern "C" fn register(
         log_item_error(logs, spec.name, "invalid or duplicate item name");
         return INVALID;
     }
+    // 近战判定框宽度取自贴图帧宽（Player.ItemCheck_GetMeleeHitbox），原版短剑是
+    // 32x32；小贴图不会报错，只会"够不着"，所以注册时提醒一次，避免作者以为是
+    // 伤害或动画坏了。
+    if o.use_style == 3 && (spec.width < 32 || spec.height < 32) && !logs.is_null() {
+        let message = format!(
+            "Item {}: shortsword art is {}x{}; vanilla shortswords are 32x32 and the melee \
+             hitbox is sized from the texture, so reach will be short",
+            name.to_string_lossy(),
+            spec.width,
+            spec.height
+        );
+        crate::write_log(logs, 1, message.as_ptr(), message.len());
+    }
     let (Some(register), Some(_), Some(_), Some(_), Some(_)) = (
         weapon::terraria_item_manager_register_item,
         weapon::terraria_item_manager_unregister_item,

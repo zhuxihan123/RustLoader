@@ -28,6 +28,11 @@ try {
         throw 'docs/capabilities.* is out of date (run: python tools/gen_capabilities.py)'
     }
 
+    & $python tools/check_abi.py
+    if ($LASTEXITCODE -ne 0) {
+        throw 'a mod manifest declares a lower api_version than its code needs (see tools/check_abi.py)'
+    }
+
     Write-Host 'check: ok'
 }
 finally {

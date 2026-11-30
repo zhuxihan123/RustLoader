@@ -91,6 +91,12 @@ if !log_check!(context, "supports_item", items_ok) {
 | `Rejected { ..., code: -3 }` | 内核缺符号 | 该内核版本不支持此能力，换内核或降级 |
 | `Internal("...")` | 调用顺序不对 | 先做前置注册（例如先注册 NPC 再设置对话） |
 | `invalid recipe: count must be >= 1` 之类 | 字段非法 | 按报错里的字段名改 |
+| 加载时报 `requires RustLoader SDK ABI N, but the host provides ABI M` | 清单的 `api_version` 比代码所需低 | 跑 `python tools/check_abi.py <mod 目录>`，它按 SDK 源码算出代码需要的最低 ABI |
+
+打包前跑一次 `python tools/check_abi.py`（会扫描 `examples/` 下所有 `rustmod.json`）：
+清单 `api_version` 低于代码实际调用所需 ABI 时它直接报错并指出是哪个调用。
+`tools/check.ps1` 已经把它接进自检，所以"清单写 4、代码调 ABI 24 能力"这种假故障
+不需要再靠猜。
 
 ## 给 AI 的系统提示词（可直接粘贴）
 

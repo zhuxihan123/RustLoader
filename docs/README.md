@@ -19,6 +19,7 @@
 | 做投掷物 / 短剑这类物品，查 useStyle | [use-styles.md](use-styles.md)（编号表 + 短剑 / 投掷物两个例子） |
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
 | 装到手机 / 更新 / 卸载 | [install-flow.md](install-flow.md) |
+| 拿一个测试版给别人试，先看什么 | [release-notes.md](release-notes.md)（本版范围、验收清单、已知问题） |
 | 想让开发期安装全自动（提案） | [proposal-dev-scan.md](proposal-dev-scan.md) |
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |
 | 一键真机测试（启动、抓日志、分诊） | 运行 `tools\device-test.bat <模组ID>`，见 [device-testing.md](device-testing.md) |

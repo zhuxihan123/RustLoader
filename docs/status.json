@@ -35,7 +35,7 @@
       "id": "device-retest",
       "title": "真机复测 0.1.67 的四个武器",
       "status": "doing",
-      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.83 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。"
+      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.84 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。"
     },
     {
       "id": "selftest",
@@ -58,20 +58,20 @@
     {
       "id": "toolchain",
       "title": "一键工具链：新建 mod 模板、打包不用手配 NDK",
-      "status": "doing",
-      "note": "tools/newmod.py 一条命令生成可编译模板（含 --declarative）；build-android.ps1 的 -Ndk 可省略（查 ANDROID_NDK_HOME / SDK ndk 目录）。已端到端自测：newmod --declarative → modc → cargo build（android）→ package-android，产出 zip 内 lib<lib_name>.android.arm64.so 正确；顺带修了 lib_name 与 crate 名不一致的 bug。"
+      "status": "done",
+      "note": "tools/newmod.py 一条命令生成可编译模板（含 --declarative）；build-android.ps1 的 -Ndk 可省略；端到端自测：newmod --declarative → modc → cargo build(android) → package-android，zip 内 lib<lib_name>.android.arm64.so 正确。新增 tools/check_abi.py 校验清单 ABI 与代码所需能力一致，已接入 check.ps1。"
     },
     {
       "id": "install-flow",
       "title": "安装 / 更新 / 卸载流程实测并写文档",
       "status": "doing",
-      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；实测手动放文件不会被加载（清单在 TEF db，protobuf），TEF 导入仍需手点；dev-scan（opt-in 开发目录扫描）已真机跑通 2/2 mod(s) loaded，单次初始化与关开关不加载已确认，禁用同 ID 记为已知限制。待验证：新版覆盖旧版、失败回滚干净。"
+      "note": "tools/push-mod.ps1 与 docs/install-flow.md 已就绪；TEF 导入仍需手点（手放文件不会被加载，清单在 TEF db）；dev-scan 真机跑通、单次初始化与关开关不加载已确认，禁用同 ID 为已知限制。待验证：0.1.84 覆盖 0.1.83 的升级路径、失败回滚干净（列进 release-notes 已知问题第 6 条）。"
     },
     {
       "id": "release-notes",
       "title": "版本号统一、发布说明、仓库地址",
-      "status": "doing",
-      "note": "CHANGELOG.md 已建；check_versions.py 保证 Cargo/Info/README 一致。待做：发正式版前打 tag、补 GitHub 仓库地址（需用户提供 URL）。"
+      "status": "done",
+      "note": "CHANGELOG 已切到 0.1.84（第一个测试版），check_versions 保证 Cargo/Info/README/loader_info 四处一致；docs/release-notes.md 写好本版范围、装完先看的三行、六条验收、已知问题与回退方式；已打 tag v0.1.84。GitHub 仓库地址仍待用户提供（release-notes 的链接留空）。"
     },
     {
       "id": "kernel-gaps",
