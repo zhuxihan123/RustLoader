@@ -22,6 +22,16 @@
   `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
 - 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
 
+## 0.1.93（实验构建，2026-12-01）
+
+- 暂停菜单原型：在 `GUISettingsPauseMenu.Draw` 之后画第 7 行"模组设置"，
+  点开是一个覆盖全屏的示例面板（标题、说明、返回按钮），返回后回到原版暂停菜单。
+  绘制走 `SpriteBatch.Draw(Texture2D, Rectangle, Color)` 与
+  `Utils.DrawBorderString` 的本地方法指针，全部按参数名/参数个数解析，
+  解析失败只写日志、不画，避免拿错重载。
+- 鼠标位置与左键状态按 `mouseX` / `mouseY` / `mouseLeft` 三个字段读取，
+  取不到字段名时回退到 `<name>k__BackingField`；仍取不到就只画不响应点击。
+
 ## 0.1.92（实验构建，2026-12-01）
 
 - 修复 0.1.88–0.1.90 启动即崩溃：探针用空实例调用了 `Main.ingameOptionsWindow`

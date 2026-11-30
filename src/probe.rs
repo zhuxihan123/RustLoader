@@ -171,6 +171,338 @@ extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, 
     false
 }
 
+// ---------------------------------------------------------------------------
+// Pause-menu prototype (experiment build only).
+//
+// Round four adds the entry itself: a seventh row drawn under the vanilla pause
+// menu ("模组设置"). Drawing goes through `SpriteBatch.Draw(Texture2D, Rectangle,
+// Color)` plus `Utils.DrawBorderString`, both called through the kernel's native
+// method pointers. Every lookup is checked; if anything is missing the row is
+// skipped and the reason is written to `rustloader.log`.
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rgba {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct V2 {
+    x: f32,
+    y: f32,
+}
+
+type DrawRect = unsafe extern "C" fn(Handle, Handle, Rect, Rgba);
+type DrawText = unsafe extern "C" fn(Handle, Handle, f32, f32, Rgba, f32, f32, f32, i32) -> V2;
+
+static MENU: OnceLock<Option<Menu>> = OnceLock::new();
+static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
+
+unsafe impl Send for Menu {}
+unsafe impl Sync for Menu {}
+
+struct Menu {
+    batch: Handle,
+    draw_rect: DrawRect,
+    draw_text: DrawText,
+    white: Handle,
+    screen_w: Handle,
+    screen_h: Handle,
+    mouse_x: Handle,
+    mouse_y: Handle,
+    mouse_left: Handle,
+    label: Handle,
+    title: Handle,
+    body: Handle,
+    back: Handle,
+    _roots: [Handle; 4],
+}
+
+unsafe fn read_value<T: Copy>(field: Handle, object: Handle) -> Option<T> {
+    if field.is_null() {
+        return None;
+    }
+    let get = super::patchlib_field_get_value?;
+    let mut value = std::mem::MaybeUninit::<T>::zeroed();
+    get(field, object, (value.as_mut_ptr() as *mut c_void) as Handle);
+    Some(value.assume_init())
+}
+
+/// Look a field up by its plain name, then by the IL2CPP backing-field name.
+unsafe fn find_field(ty: Handle, name: &str) -> Handle {
+    let plain = CString::new(name).unwrap_or_default();
+    let Some(found) = weapon::patchlib_type_get_field else {
+        return ptr::null_mut();
+    };
+    let field = found(ty, plain.as_ptr());
+    if !field.is_null() {
+        return field;
+    }
+    let backing = CString::new(format!("<{name}>k__BackingField")).unwrap_or_default();
+    found(ty, backing.as_ptr())
+}
+
+unsafe fn rooted_string(text: &str) -> Option<(Handle, Handle)> {
+    let create = patchlib_string_create?;
+    let root = patchlib_object_root?;
+    let c = CString::new(text).ok()?;
+    let value = create(c.as_ptr());
+    if value.is_null() {
+        return None;
+    }
+    let kept = root(value);
+    Some((value, kept))
+}
+
+unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
+    let trace = |message: &str| {
+        let _ = crate::write_log(logs_dir, 2, message.as_ptr(), message.len());
+    };
+    let (get_type, get_field) = (
+        weapon::patchlib_type_get_type?,
+        weapon::patchlib_type_get_field?,
+    );
+    let named = patchlib_type_get_method_by_param_names?;
+    let pointer = super::patchlib_method_get_pointer?;
+    let create_tex = weapon::terraria_texture2d_create?;
+
+    let main = get_type(c"Terraria".as_ptr(), c"Main".as_ptr());
+    let batch_ty = get_type(
+        c"Microsoft.Xna.Framework.Graphics".as_ptr(),
+        c"SpriteBatch".as_ptr(),
+    );
+    let utils = get_type(c"Terraria".as_ptr(), c"Utils".as_ptr());
+    if main.is_null() || batch_ty.is_null() || utils.is_null() {
+        trace("menu: missing Main / SpriteBatch / Utils");
+        return None;
+    }
+
+    let batch_field = get_field(main, c"spriteBatch".as_ptr());
+    let screen_w = find_field(main, "screenWidth");
+    let screen_h = find_field(main, "screenHeight");
+    let mouse_x = find_field(main, "mouseX");
+    let mouse_y = find_field(main, "mouseY");
+    let mouse_left = find_field(main, "mouseLeft");
+    trace(&format!(
+        "menu fields: batch={} screen={}/{} mouse={}/{}/{}",
+        !batch_field.is_null(),
+        !screen_w.is_null(),
+        !screen_h.is_null(),
+        !mouse_x.is_null(),
+        !mouse_y.is_null(),
+        !mouse_left.is_null()
+    ));
+    if batch_field.is_null() || screen_w.is_null() || screen_h.is_null() {
+        trace("menu: missing spriteBatch or screen size");
+        return None;
+    }
+
+    // `SpriteBatch.Draw(Texture2D, Rectangle, Color)` shares its arity with
+    // `Draw(Texture2D, Vector2, Color)`, so pick the overload by parameter name.
+    let rect_args = [
+        c"texture".as_ptr(),
+        c"destinationRectangle".as_ptr(),
+        c"color".as_ptr(),
+    ];
+    let draw_method = named(batch_ty, c"Draw".as_ptr(), 3, rect_args.as_ptr());
+    let text_method =
+        weapon::patchlib_type_get_method_by_param_count?(utils, c"DrawBorderString".as_ptr(), 8);
+    if draw_method.is_null() || text_method.is_null() {
+        trace("menu: missing SpriteBatch.Draw or Utils.DrawBorderString");
+        return None;
+    }
+    let draw_rect: DrawRect = std::mem::transmute::<Handle, DrawRect>(pointer(draw_method));
+    let draw_text: DrawText = std::mem::transmute::<Handle, DrawText>(pointer(text_method));
+
+    let mut pixel = [255u8, 255, 255, 255];
+    let white = create_tex(1, 1, 4, pixel.as_mut_ptr(), pixel.len());
+    if white.is_null() {
+        trace("menu: could not create the 1x1 white texture");
+        return None;
+    }
+
+    let (label, label_root) = rooted_string("模组设置")?;
+    let (title, title_root) = rooted_string("模组设置")?;
+    let (body, body_root) = rooted_string("这里以后列出已加载的模组")?;
+    let (back, back_root) = rooted_string("返回")?;
+    trace("menu: resolved sprite batch, draw and text entry points");
+
+    Some(Menu {
+        batch: batch_field,
+        draw_rect,
+        draw_text,
+        white,
+        screen_w,
+        screen_h,
+        mouse_x,
+        mouse_y,
+        mouse_left,
+        label,
+        title,
+        body,
+        back,
+        _roots: [label_root, title_root, body_root, back_root],
+    })
+}
+
+const ROW_BG: Rgba = Rgba {
+    r: 20,
+    g: 40,
+    b: 90,
+    a: 235,
+};
+const ROW_BG_HOT: Rgba = Rgba {
+    r: 40,
+    g: 80,
+    b: 150,
+    a: 245,
+};
+const ROW_TEXT: Rgba = Rgba {
+    r: 255,
+    g: 235,
+    b: 160,
+    a: 255,
+};
+const PANEL_BG: Rgba = Rgba {
+    r: 10,
+    g: 18,
+    b: 40,
+    a: 245,
+};
+
+unsafe fn draw_menu() {
+    let Some(Some(menu)) = MENU.get() else {
+        return;
+    };
+    let Some(batch) = read_value::<Handle>(menu.batch, ptr::null_mut()) else {
+        return;
+    };
+    if batch.is_null() {
+        return;
+    }
+    let width = read_value::<i32>(menu.screen_w, ptr::null_mut()).unwrap_or(0);
+    let height = read_value::<i32>(menu.screen_h, ptr::null_mut()).unwrap_or(0);
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let mouse_x = read_value::<i32>(menu.mouse_x, ptr::null_mut()).unwrap_or(-1);
+    let mouse_y = read_value::<i32>(menu.mouse_y, ptr::null_mut()).unwrap_or(-1);
+    let pressed = read_value::<bool>(menu.mouse_left, ptr::null_mut()).unwrap_or(false);
+    let edge = pressed && !CLICK_DOWN.swap(pressed, Ordering::Relaxed);
+    if !pressed {
+        CLICK_DOWN.store(false, Ordering::Relaxed);
+    }
+
+    let open = PANEL_OPEN.load(Ordering::Relaxed);
+    if !open {
+        // Seventh row, placed under the vanilla list.
+        let w = width * 30 / 100;
+        let h = height * 7 / 100;
+        let x = (width - w) / 2;
+        let y = height * 78 / 100;
+        let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
+        let bg = if inside { ROW_BG_HOT } else { ROW_BG };
+        let rect = Rect { x, y, w, h };
+        (menu.draw_rect)(batch, menu.white, rect, bg);
+        (menu.draw_text)(
+            batch,
+            menu.label,
+            (x + w / 2) as f32,
+            (y + h / 2) as f32,
+            ROW_TEXT,
+            1.0,
+            0.5,
+            0.5,
+            -1,
+        );
+        if edge && inside {
+            PANEL_OPEN.store(true, Ordering::Relaxed);
+            emit("menu_row_clicked", 0);
+        }
+        return;
+    }
+
+    // Our own panel: full-screen backdrop, title, hint and a back button.
+    (menu.draw_rect)(
+        batch,
+        menu.white,
+        Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height,
+        },
+        PANEL_BG,
+    );
+    (menu.draw_text)(
+        batch,
+        menu.title,
+        (width / 2) as f32,
+        (height * 15 / 100) as f32,
+        ROW_TEXT,
+        1.4,
+        0.5,
+        0.5,
+        -1,
+    );
+    (menu.draw_text)(
+        batch,
+        menu.body,
+        (width / 2) as f32,
+        (height * 30 / 100) as f32,
+        ROW_TEXT,
+        1.0,
+        0.5,
+        0.5,
+        -1,
+    );
+    let w = width * 30 / 100;
+    let h = height * 8 / 100;
+    let x = (width - w) / 2;
+    let y = height * 80 / 100;
+    let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
+    (menu.draw_rect)(
+        batch,
+        menu.white,
+        Rect { x, y, w, h },
+        if inside { ROW_BG_HOT } else { ROW_BG },
+    );
+    (menu.draw_text)(
+        batch,
+        menu.back,
+        (x + w / 2) as f32,
+        (y + h / 2) as f32,
+        ROW_TEXT,
+        1.0,
+        0.5,
+        0.5,
+        -1,
+    );
+    if edge && inside {
+        PANEL_OPEN.store(false, Ordering::Relaxed);
+        emit("menu_back_clicked", 0);
+    }
+}
+
+extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
+    unsafe { draw_menu() }
+}
+
 extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
     emit("shutdown_ui", object as usize);
 }
@@ -368,7 +700,7 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         c"Draw",
         0,
         on_settings_draw,
-        None,
+        Some(on_pause_menu_post),
     );
     try_hook(
         "try_open",
@@ -378,6 +710,8 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         on_try_open,
         None,
     );
+
+    let _ = MENU.set(install_menu(logs_dir));
 
     let line = format!(
         "probe installed hooks=[{}] missing=[{}]",
