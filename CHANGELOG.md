@@ -22,6 +22,21 @@
   `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
 - 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
 
+## 0.1.92（实验构建，2026-12-01）
+
+- 修复 0.1.88–0.1.90 启动即崩溃：探针用空实例调用了 `Main.ingameOptionsWindow`
+  的静态 getter，Rust panic 在展开时踩空函数指针，导致游戏在启动阶段直接
+  `SIGSEGV`，所有模组与材质包都不加载。现在不再调用该 getter，窗口开关只靠
+  `set_ingameOptionsWindow` 的 postfix 记录。
+- 探针改为把安装阶段写进加载器自己的 `rustloader.log`（`probe: install_once reached`
+  / `probe.log opened` / `install finished hooks=[...]`），失败不再是静默返回。
+- 新增关闭路径观测：挂 `GUISettings.ShutdownUI`，并把
+  `Main.DrawInterface_11_IngameOptionsMenu` 的每次调用都记录（上限 6000 行），
+  用于对齐打开 → 关闭 → 再打开的时序。
+- 资产源扫描不再只试 `List<T>` 布局：`list_get_array` 返回空之后，继续把
+  `_sources` 本身按数组读取，记录长度与每项指针；长度超出 0–64 就记为
+  `assets_array_len_out_of_range` 并停止，不按偏移猜。
+
 ## 0.1.89（实验构建，2026-12-01）
 
 - 探针拆成编译期特性：默认发布包不带 `probe.rs`，只有

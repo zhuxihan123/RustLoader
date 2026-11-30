@@ -33,10 +33,12 @@ static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 static START: OnceLock<Instant> = OnceLock::new();
 static INSTALLED: OnceLock<()> = OnceLock::new();
 static FRAME: AtomicU64 = AtomicU64::new(0);
+static INGAME_LINES: AtomicU64 = AtomicU64::new(0);
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Hard stop so a forgotten probe cannot fill the disk.
 const MAX_LINES: u64 = 400_000;
+const MAX_INGAME_LINES: u64 = 6_000;
 
 fn emit(event: &str, object: usize) {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -121,28 +123,33 @@ unsafe fn scan_assets_once() {
     if sources.is_null() {
         return;
     }
-    // `_sources` is declared IEnumerable<IContentSource>; the observed runtime
-    // shape is assumed to be List<T>, so this may come back empty. That is a
-    // finding, not an error (39 号评审: do not assume List).
-    let Some(list_array) = super::town_mood::patchlib_list_get_array else {
-        emit("assets_no_list_api", 0);
-        return;
-    };
-    let array = list_array(sources);
-    emit("assets_array", array as usize);
-    if array.is_null() {
-        emit("assets_not_a_list", 0);
-        return;
+    // `_sources` is declared IEnumerable<IContentSource>. `list_get_array`
+    // returning null only proves the value is not laid out as List<T>; it does
+    // not prove the value is not itself an array (41 号评审: record the actual
+    // runtime type, do not infer from a single failed call). Read the value
+    // directly as an array next, and stop if the length is implausible.
+    let mut candidate = sources;
+    if let Some(list_array) = super::town_mood::patchlib_list_get_array {
+        let array = list_array(sources);
+        emit("assets_list_array", array as usize);
+        if !array.is_null() {
+            candidate = array;
+        }
     }
+    emit("assets_direct_array", sources as usize);
     let (Some(len), Some(at)) = (patchlib_array_length, patchlib_array_at) else {
         emit("assets_no_array_api", 0);
         return;
     };
-    let count = len(array);
-    emit(&format!("assets_count_{count}"), 0);
-    for index in 0..count.min(16) {
+    let count = len(candidate);
+    emit(&format!("assets_array_len_{count}"), 0);
+    if !(0..=64).contains(&count) {
+        emit("assets_array_len_out_of_range", 0);
+        return;
+    }
+    for index in 0..count {
         let mut source: Handle = ptr::null_mut();
-        let ok = at(array, index, ptr::from_mut(&mut source).cast());
+        let ok = at(candidate, index, ptr::from_mut(&mut source).cast());
         emit(
             &format!("assets_source_{index}"),
             if ok { source as usize } else { 0 },
@@ -155,10 +162,17 @@ extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, 
     // The first frame also kicks off the one-shot asset-repository scan.
     unsafe { scan_assets_once() };
     let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
-    if frame.is_multiple_of(60) {
-        emit("ingame11_frame", object as usize);
+    // Round three correlates open -> close -> reopen, so keep every call until
+    // the cap instead of sampling every 60th frame.
+    if INGAME_LINES.fetch_add(1, Ordering::Relaxed) < MAX_INGAME_LINES {
+        emit("ingame11", object as usize);
     }
+    let _ = frame;
     false
+}
+
+extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
+    emit("shutdown_ui", object as usize);
 }
 
 extern "C" fn on_window_changed(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
@@ -172,6 +186,10 @@ extern "C" fn on_settings_draw(
     _: Handle,
 ) -> bool {
     emit("settings_draw", object as usize);
+    false
+}
+
+extern "C" fn on_noop(_: Handle, _: *mut Handle, _: *const c_void, _: Handle) -> bool {
     false
 }
 
@@ -311,6 +329,14 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         0,
         on_ingame_begin,
         None,
+    );
+    try_hook(
+        "shutdown_ui",
+        settings,
+        c"ShutdownUI",
+        0,
+        on_noop,
+        Some(on_shutdown_ui),
     );
     try_hook(
         "cursor_update",
