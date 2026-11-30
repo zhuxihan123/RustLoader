@@ -641,11 +641,14 @@ impl Rect {
 }
 
 fn settings_entry(width: i32, height: i32) -> Rect {
-    let w = width * 27 / 100;
+    // Same width as the vanilla pause-menu rows: what the player sees is what
+    // the hit test uses, otherwise taps on the visible ends of the bar miss.
+    let panel = panel_rect(width, height);
+    let inset = (height / 55).max(2);
     Rect {
-        x: (width - w) / 2,
+        x: panel.x + inset,
         y: height * 83 / 100,
-        w,
+        w: panel.w - inset * 2,
         h: height * 10 / 100,
     }
 }
