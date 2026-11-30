@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: fmt
+        run: cargo fmt --all --check
+
+      - name: check
+        run: cargo check --workspace --all-targets
+
+      - name: capabilities are up to date
+        run: python tools/gen_capabilities.py --check

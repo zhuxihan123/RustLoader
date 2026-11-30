@@ -1,0 +1,316 @@
+{
+  "abi_version": 24,
+  "core": {
+    "required_abi": 4,
+    "methods": [
+      "add_recipe",
+      "capabilities",
+      "log",
+      "log_capabilities",
+      "mod_id",
+      "private_dir",
+      "register_npc",
+      "register_slime",
+      "register_stack_weapon",
+      "require",
+      "supports"
+    ]
+  },
+  "features": [
+    {
+      "id": "town_dialogue",
+      "variant": "TownDialogue",
+      "name": "town dialogue",
+      "required_abi": 5,
+      "methods": [
+        "set_town_dialogue"
+      ]
+    },
+    {
+      "id": "town_arrival",
+      "variant": "TownArrival",
+      "name": "town arrival",
+      "required_abi": 6,
+      "methods": [
+        "set_town_arrival"
+      ]
+    },
+    {
+      "id": "town_shop",
+      "variant": "TownShop",
+      "name": "town shop",
+      "required_abi": 7,
+      "methods": [
+        "set_town_shop"
+      ]
+    },
+    {
+      "id": "town_preferences",
+      "variant": "TownPreferences",
+      "name": "town preferences",
+      "required_abi": 8,
+      "methods": [
+        "set_town_preferences"
+      ]
+    },
+    {
+      "id": "npc_attack",
+      "variant": "NpcAttack",
+      "name": "NPC attack",
+      "required_abi": 9,
+      "methods": [
+        "set_npc_attack"
+      ]
+    },
+    {
+      "id": "boss_dash",
+      "variant": "BossDash",
+      "name": "Boss dash",
+      "required_abi": 10,
+      "methods": [
+        "set_boss_dash"
+      ]
+    },
+    {
+      "id": "npc_action",
+      "variant": "NpcAction",
+      "name": "NPC action",
+      "required_abi": 11,
+      "methods": [
+        "set_npc_action"
+      ]
+    },
+    {
+      "id": "boss_laser",
+      "variant": "BossLaser",
+      "name": "Boss laser",
+      "required_abi": 12,
+      "methods": [
+        "set_boss_laser"
+      ]
+    },
+    {
+      "id": "npc_chain",
+      "variant": "NpcChain",
+      "name": "segmented NPC",
+      "required_abi": 12,
+      "methods": [
+        "set_npc_chain"
+      ]
+    },
+    {
+      "id": "beam_pattern",
+      "variant": "BeamPattern",
+      "name": "beam pattern",
+      "required_abi": 13,
+      "methods": [
+        "set_beam_pattern"
+      ]
+    },
+    {
+      "id": "boss_parts",
+      "variant": "BossParts",
+      "name": "Boss parts",
+      "required_abi": 13,
+      "methods": [
+        "set_boss_parts"
+      ]
+    },
+    {
+      "id": "boss_health_bar",
+      "variant": "BossHealthBar",
+      "name": "Boss health bar",
+      "required_abi": 14,
+      "methods": [
+        "set_boss_health_bar"
+      ]
+    },
+    {
+      "id": "play_sound",
+      "variant": "PlaySound",
+      "name": "custom sound playback",
+      "required_abi": 15,
+      "methods": [
+        "play_sound"
+      ]
+    },
+    {
+      "id": "sound",
+      "variant": "Sound",
+      "name": "custom sound",
+      "required_abi": 15,
+      "methods": [
+        "set_sound"
+      ]
+    },
+    {
+      "id": "tool",
+      "variant": "Tool",
+      "name": "custom tool",
+      "required_abi": 16,
+      "methods": [
+        "register_tool"
+      ]
+    },
+    {
+      "id": "event",
+      "variant": "Event",
+      "name": "world event",
+      "required_abi": 17,
+      "methods": [
+        "register_event"
+      ]
+    },
+    {
+      "id": "event_music",
+      "variant": "EventMusic",
+      "name": "custom event music",
+      "required_abi": 18,
+      "methods": []
+    },
+    {
+      "id": "event_rules",
+      "variant": "EventRules",
+      "name": "event rules",
+      "required_abi": 18,
+      "methods": [
+        "set_event_rules"
+      ]
+    },
+    {
+      "id": "event_end",
+      "variant": "EventEnd",
+      "name": "event ending",
+      "required_abi": 19,
+      "methods": [
+        "set_event_end"
+      ]
+    },
+    {
+      "id": "event_visuals",
+      "variant": "EventVisuals",
+      "name": "event visuals",
+      "required_abi": 20,
+      "methods": [
+        "set_event_visuals"
+      ]
+    },
+    {
+      "id": "event_icon",
+      "variant": "EventIcon",
+      "name": "event icon",
+      "required_abi": 21,
+      "methods": [
+        "set_event_icon"
+      ]
+    },
+    {
+      "id": "item",
+      "variant": "Item",
+      "name": "generic item",
+      "required_abi": 22,
+      "methods": [
+        "register_item"
+      ]
+    },
+    {
+      "id": "item_recipe",
+      "variant": "ItemRecipe",
+      "name": "named item recipe",
+      "required_abi": 22,
+      "methods": [
+        "add_item_recipe"
+      ]
+    },
+    {
+      "id": "accessory_texture",
+      "variant": "AccessoryTexture",
+      "name": "accessory texture",
+      "required_abi": 23,
+      "methods": [
+        "set_accessory_texture"
+      ]
+    },
+    {
+      "id": "armor_set",
+      "variant": "ArmorSet",
+      "name": "armor set",
+      "required_abi": 23,
+      "methods": [
+        "set_armor_set"
+      ]
+    },
+    {
+      "id": "armor_texture",
+      "variant": "ArmorTexture",
+      "name": "armor texture",
+      "required_abi": 23,
+      "methods": [
+        "set_armor_texture"
+      ]
+    },
+    {
+      "id": "item_attack",
+      "variant": "ItemAttack",
+      "name": "item attack",
+      "required_abi": 23,
+      "methods": [
+        "set_item_attack"
+      ]
+    },
+    {
+      "id": "item_equipment",
+      "variant": "ItemEquipment",
+      "name": "item equipment",
+      "required_abi": 23,
+      "methods": [
+        "set_item_equipment"
+      ]
+    },
+    {
+      "id": "ammo_group",
+      "variant": "AmmoGroup",
+      "name": "ammo group",
+      "required_abi": 24,
+      "methods": [
+        "set_ammo_group"
+      ]
+    },
+    {
+      "id": "armor_set_effect",
+      "variant": "ArmorSetEffect",
+      "name": "armor set callback",
+      "required_abi": 24,
+      "methods": [
+        "set_armor_set_effect"
+      ]
+    },
+    {
+      "id": "equip_effect",
+      "variant": "EquipEffect",
+      "name": "equipment callback",
+      "required_abi": 24,
+      "methods": [
+        "set_equip_effect"
+      ]
+    },
+    {
+      "id": "item_projectile",
+      "variant": "ItemProjectile",
+      "name": "projectile binding",
+      "required_abi": 24,
+      "methods": [
+        "bind_item_projectile"
+      ]
+    },
+    {
+      "id": "projectile",
+      "variant": "Projectile",
+      "name": "custom projectile",
+      "required_abi": 24,
+      "methods": [
+        "register_projectile"
+      ]
+    }
+  ]
+}
