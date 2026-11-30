@@ -1,0 +1,7 @@
+{
+  "lib_name": "api_config_choice",
+  "version": "0.1.1",
+  "version_code": 1,
+  "api_version": 24,
+  "multiplayer_safe": false
+}

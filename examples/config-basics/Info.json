@@ -1,0 +1,10 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.config-basics",
+  "name": "Config Basics",
+  "author": "zhuxihan123",
+  "description": "Tests bool + int settings in the in-game mod settings panel.",
+  "version": "0.1.1",
+  "versionCode": 1,
+  "dependence": [],
+  "support": { "android": { "arm64": true } }
+}

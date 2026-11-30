@@ -250,7 +250,10 @@ struct Menu {
     title: Handle,
     body: Handle,
     back: Handle,
+    rows: Vec<Row>,
+    lines: Vec<Handle>,
     _roots: [Handle; 4],
+    _line_roots: Vec<Handle>,
 }
 
 unsafe fn read_value<T: Copy>(field: Handle, object: Handle) -> Option<T> {
@@ -323,7 +326,7 @@ fn rounded_pixels(w: usize, h: usize, fill: Rgba, edge: Rgba) -> Vec<u8> {
                     fill.a,
                 ]
             };
-            if depth >= 3.0 && depth < 4.0 {
+            if (3.0..4.0).contains(&depth) {
                 colour = [
                     colour[0].saturating_sub(12),
                     colour[1].saturating_sub(12),
@@ -399,6 +402,143 @@ unsafe fn read_slot_bool(slot: Slot) -> Option<bool> {
         Slot::Field(field) => read_value::<bool>(field, ptr::null_mut()),
         Slot::Getter(method) => super::weapon::invoke_static(method, &mut false),
     }
+}
+
+/// One editable setting, kept in memory while the panel is open.
+struct Row {
+    pkg: String,
+    dir: std::path::PathBuf,
+    key: String,
+    label: String,
+    kind: RowKind,
+    value: crate::config::Value,
+}
+
+enum RowKind {
+    Bool,
+    Int { min: i64, max: i64, step: i64 },
+    Enum(Vec<String>),
+}
+
+impl Row {
+    fn shown(&self) -> String {
+        match &self.value {
+            crate::config::Value::Bool(value) => if *value { "开" } else { "关" }.to_owned(),
+            crate::config::Value::Int(value) => value.to_string(),
+            crate::config::Value::Enum(value) => value.clone(),
+        }
+    }
+
+    fn line(&self) -> String {
+        format!("{}: {} = {}", self.pkg, self.label, self.shown())
+    }
+
+    /// Tap behaviour: bool flips, int advances one step and wraps, enum cycles.
+    fn bump(&mut self) {
+        match (&mut self.value, &self.kind) {
+            (crate::config::Value::Bool(value), RowKind::Bool) => *value = !*value,
+            (crate::config::Value::Int(value), RowKind::Int { min, max, step }) => {
+                let step = (*step).max(1);
+                let mut next = *value + step;
+                if next > *max {
+                    next = *min;
+                }
+                *value = next;
+            }
+            (crate::config::Value::Enum(value), RowKind::Enum(options)) if !options.is_empty() => {
+                let index = options.iter().position(|o| o == value).unwrap_or(0);
+                *value = options[(index + 1) % options.len()].clone();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Writes the row back into the mod's `config.values.json`, preserving the
+/// other keys that file already holds.
+fn save_row(row: &Row) {
+    let path = row.dir.join("config.values.json");
+    let mut values: serde_json::Map<String, serde_json::Value> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| crate::config::parse_values(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let encoded = match &row.value {
+        crate::config::Value::Bool(value) => serde_json::Value::Bool(*value),
+        crate::config::Value::Int(value) => serde_json::Value::from(*value),
+        crate::config::Value::Enum(value) => serde_json::Value::String(value.clone()),
+    };
+    values.insert(row.key.clone(), encoded);
+    let document = serde_json::json!({
+        "schema_version": crate::config::SCHEMA_VERSION,
+        "values": values,
+    });
+    let _ = std::fs::write(path, document.to_string());
+}
+
+/// Reads every mod's `config.json` / `config.values.json` from the loader's
+/// private directory and turns them into editable rows.
+fn config_rows(logs_dir: *const c_char) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if logs_dir.is_null() {
+        return rows;
+    }
+    let Ok(logs) = (unsafe { CStr::from_ptr(logs_dir) }).to_str() else {
+        return rows;
+    };
+    let Some(root) = std::path::Path::new(logs).parent().and_then(|p| p.parent()) else {
+        return rows;
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return rows;
+    };
+    let mut dirs: Vec<_> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let Ok(bytes) = std::fs::read(dir.join("config.json")) else {
+            continue;
+        };
+        let Ok(schema) = crate::config::parse_schema(&bytes) else {
+            continue;
+        };
+        let pkg = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let values = std::fs::read(dir.join("config.values.json"))
+            .ok()
+            .and_then(|bytes| crate::config::parse_values(&bytes).ok())
+            .unwrap_or_default();
+        let resolved = crate::config::resolve(&schema, &values);
+        for decl in schema.decls() {
+            let Some(value) = resolved.values.get(&decl.key).cloned() else {
+                continue;
+            };
+            let kind = match &decl.kind {
+                crate::config::Kind::Bool { .. } => RowKind::Bool,
+                crate::config::Kind::Int { min, max, step, .. } => RowKind::Int {
+                    min: *min,
+                    max: *max,
+                    step: *step,
+                },
+                crate::config::Kind::Enum { options, .. } => RowKind::Enum(options.clone()),
+            };
+            rows.push(Row {
+                pkg: pkg.clone(),
+                dir: dir.clone(),
+                key: decl.key.clone(),
+                label: decl.label.clone(),
+                kind,
+                value,
+            });
+        }
+    }
+    rows
 }
 
 unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
@@ -512,6 +652,16 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let (title, title_root) = rooted_string("模组设置")?;
     let (body, body_root) = rooted_string("暂无可编辑的模组设置")?;
     let (back, back_root) = rooted_string("返回")?;
+    let rows = config_rows(logs_dir);
+    let mut lines = Vec::new();
+    let mut line_roots = Vec::new();
+    for row in rows.iter() {
+        if let Some((handle, root)) = rooted_string(&row.line()) {
+            lines.push(handle);
+            line_roots.push(root);
+        }
+    }
+    trace(&format!("menu: config rows={}", rows.len()));
     trace("menu: resolved sprite batch, draw and text entry points");
 
     Some(Menu {
@@ -531,7 +681,10 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         title,
         body,
         back,
+        rows,
+        lines,
         _roots: [label_root, title_root, body_root, back_root],
+        _line_roots: line_roots,
     })
 }
 
@@ -803,11 +956,13 @@ unsafe fn draw_menu() {
     let inset = (height / 55).max(2);
     let header = height * 9 / 100;
     let footer = height * 9 / 100;
+    let draw_rect_fn = menu.draw_rect;
+    let draw_text_fn = menu.draw_text;
     let paint = |texture, x, y, w, h| {
-        (menu.draw_rect)(batch, texture, Rect { x, y, w, h }, WHITE);
+        (draw_rect_fn)(batch, texture, Rect { x, y, w, h }, WHITE);
     };
     let text = |label, x, y, scale, anchor| {
-        (menu.draw_text)(
+        (draw_text_fn)(
             batch, label, x as f32, y as f32, ROW_TEXT, scale, anchor, 0.5, -1,
         );
     };
@@ -820,8 +975,32 @@ unsafe fn draw_menu() {
     text(menu.title, x + w / 2, y - inset + header / 2, 1.2, 0.5);
 
     let content_y = y + header + inset;
-    paint(menu.row_tex, x + inset, content_y, w - inset * 2, header);
-    text(menu.body, x + inset * 2, content_y + header / 2, 0.9, 0.0);
+    let step = header;
+    let room = ((h - header - footer - inset * 3) / step).max(1) as usize;
+    if menu.rows.is_empty() {
+        paint(menu.row_tex, x + inset, content_y, w - inset * 2, header);
+        text(menu.body, x + inset * 2, content_y + header / 2, 0.9, 0.0);
+    } else {
+        if edge && mouse_y >= content_y && mouse_y < content_y + step * room as i32 {
+            let index = ((mouse_y - content_y) / step.max(1)) as usize;
+            if index < menu.rows.len() && index < room {
+                menu.rows[index].bump();
+                save_row(&menu.rows[index]);
+                let line = menu.rows[index].line();
+                if let Some(slot) = menu.lines.get_mut(index) {
+                    if let Some((handle, root)) = rooted_string(&line) {
+                        *slot = handle;
+                        menu._line_roots.push(root);
+                    }
+                }
+            }
+        }
+        let mut line_y = content_y + header / 2;
+        for line in menu.lines.iter().take(room) {
+            text(*line, x + inset * 2, line_y, 0.8, 0.0);
+            line_y += step;
+        }
+    }
 
     let footer_y = y + h - footer - inset;
     let back_x = x + inset;
