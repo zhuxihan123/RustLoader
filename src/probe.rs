@@ -641,12 +641,12 @@ impl Rect {
 }
 
 fn settings_entry(width: i32, height: i32) -> Rect {
-    let w = width * 26 / 100;
+    let w = width * 27 / 100;
     Rect {
         x: (width - w) / 2,
-        y: height * 76 / 100,
+        y: height * 83 / 100,
         w,
-        h: height * 6 / 100,
+        h: height * 10 / 100,
     }
 }
 
