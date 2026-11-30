@@ -23,6 +23,7 @@ use std::{
 };
 
 mod audio;
+mod config;
 mod items;
 #[cfg(target_os = "android")]
 mod memdl;
