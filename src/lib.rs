@@ -852,8 +852,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: c"zhuxihan123.rustloader".as_ptr(),
-        version_code: 90,
-        version: c"0.1.90".as_ptr(),
+        version_code: 91,
+        version: c"0.1.91".as_ptr(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

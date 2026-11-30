@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -34,8 +34,6 @@ static START: OnceLock<Instant> = OnceLock::new();
 static INSTALLED: OnceLock<()> = OnceLock::new();
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static SEQ: AtomicU64 = AtomicU64::new(0);
-static GETTER: AtomicUsize = AtomicUsize::new(0);
-static WINDOW: AtomicI32 = AtomicI32::new(-1);
 
 /// Hard stop so a forgotten probe cannot fill the disk.
 const MAX_LINES: u64 = 400_000;
@@ -49,34 +47,10 @@ fn emit(event: &str, object: usize) {
     let Some(file) = guard.as_mut() else { return };
     let ms = START.get().map_or(0, |start| start.elapsed().as_millis());
     let frame = FRAME.load(Ordering::Relaxed);
-    let window = unsafe { window_state() };
     let _ = writeln!(
         file,
-        "probe seq={seq} t={ms}ms f={frame} win={window} ev={event} obj={object:#x}"
+        "probe seq={seq} t={ms}ms f={frame} ev={event} obj={object:#x}"
     );
-}
-
-/// Read `Main.ingameOptionsWindow` through its static getter.
-unsafe fn window_state() -> i32 {
-    let getter = GETTER.load(Ordering::Relaxed) as Handle;
-    if getter.is_null() {
-        return -1;
-    }
-    let Some(invoke) = weapon::patchlib_method_invoke_args else {
-        return -1;
-    };
-    let mut value = false;
-    if invoke(
-        getter,
-        ptr::null_mut(),
-        ptr::from_mut(&mut value).cast(),
-        ptr::null_mut(),
-    ) {
-        let state = i32::from(value);
-        WINDOW.store(state, Ordering::Relaxed);
-        return state;
-    }
-    WINDOW.load(Ordering::Relaxed)
 }
 
 extern "C" fn on_cursor_update(
@@ -180,8 +154,9 @@ extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, 
     // Runs every frame; only interesting while the options window is visible.
     // The first frame also kicks off the one-shot asset-repository scan.
     unsafe { scan_assets_once() };
-    if unsafe { window_state() } == 1 {
-        emit("ingame11_open", object as usize);
+    let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
+    if frame.is_multiple_of(60) {
+        emit("ingame11_frame", object as usize);
     }
     false
 }
@@ -306,11 +281,6 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     let pause_menu = class(c"GUISettingsPauseMenu");
     let player = class(c"Player");
 
-    if !main.is_null() {
-        let getter = method(main, c"get_ingameOptionsWindow".as_ptr(), 0);
-        GETTER.store(getter as usize, Ordering::Relaxed);
-    }
-
     let mut installed: Vec<&'static str> = Vec::new();
     let mut missing: Vec<&'static str> = Vec::new();
     let mut try_hook = |slot: &'static str,
@@ -384,10 +354,9 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     );
 
     let line = format!(
-        "probe installed hooks=[{}] missing=[{}] win={}",
+        "probe installed hooks=[{}] missing=[{}]",
         installed.join(","),
-        missing.join(","),
-        window_state()
+        missing.join(",")
     );
     trace(&format!(
         "probe: install finished hooks=[{}] missing=[{}]",
