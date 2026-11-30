@@ -1,10 +1,14 @@
 {
   "pkgId": "zhuxihan123.rustloader.test.config-blast",
-  "name": "Config Blast",
+  "name": "调试法杖 0.1.5",
   "author": "zhuxihan123",
-  "description": "New settings demo mod: power/mode drive a craftable blaster.",
-  "version": "0.1.4",
-  "versionCode": 4,
+  "description": "设置演示：力度改伤害、模式改弹速，面板里改完立刻生效。",
+  "version": "0.1.5",
+  "versionCode": 5,
   "dependence": [],
-  "support": { "android": { "arm64": true } }
+  "support": {
+    "android": {
+      "arm64": true
+    }
+  }
 }
