@@ -1463,18 +1463,19 @@ unsafe fn draw_menu() {
             ));
         }
         paint(row_tex, entry.x, entry.y, entry.w, entry.h);
-        let side = entry.h * 3 / 4;
-        paint(
-            menu.icon,
-            entry.x + entry.h / 3,
-            entry.y + (entry.h - side) / 2,
-            side,
-            side,
-        );
+        if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+            trace_line(&format!(
+                "draw: entry painted tex={:#x} batch={:#x}",
+                row_tex as usize, menu.batch as usize
+            ));
+        }
         if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
             trace_line("draw: entry text");
         }
         if let Some(handle) = cached_text(menu, "模组设置") {
+            if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+                trace_line(&format!("draw: text handle={:#x}", handle as usize));
+            }
             text(
                 handle,
                 entry.x + entry.w / 2 + entry.h / 3,
