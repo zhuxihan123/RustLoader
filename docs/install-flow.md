@@ -142,4 +142,7 @@ adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
 
 - TEF 已启用的同 ID 会跳过，不会加载两次；
 - 不写 TEF 的 db，TEF 管理器里也不会显示这些包；
-- 开关文件不存在时，行为和普通安装完全一致。
+- 开关文件不存在时，行为和普通安装完全一致；
+- 已知限制：不读 TEF 的 db，无法区分"被 TEF 禁用的旧包"与"从未导入的新包"。
+  若把已被 TEF 禁用的包 ID 留在 `dev-scan` 清单里，它会被重新加载——规避办法是
+  禁用某包时把它也从清单里删掉。

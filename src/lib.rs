@@ -234,6 +234,10 @@ fn dev_id_allowed(id: &str) -> bool {
 /// 只加载文件里明确列出的包；包的文件位置与 TEF 导入后的布局一致：
 /// `mod/<pkgId>` 描述文件 + `private/<pkgId>/lib/*.so`。
 /// TEF 清单里已有的 ID 会跳过，避免重复加载。不改 TEF 的 db。
+///
+/// 已知限制：不读 TEF 的 db，因此无法区分"被 TEF 禁用的旧包"与"从未导入的
+/// 新包"（两者都不在 `enables.txt` 里）。若把已被 TEF 禁用的包 ID 留在清单里，
+/// 它仍会被重新加载——规避办法是禁用时把它也从 dev-scan 清单里删掉。
 unsafe fn dev_scan(manifest: &Manifest, mods: &mut Mods) {
     let Ok(private_dir) = path_text(manifest.private_dir) else {
         return;
