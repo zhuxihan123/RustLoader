@@ -629,8 +629,10 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     trace("probe: install_once reached");
     // A Rust panic unwinds through the FFI frames and takes the game down with
     // it, so leave the panic message in logcat before anything else runs.
-    std::panic::set_hook(Box::new(|info| {
-        eprintln!("PROBE PANIC: {info}");
+    let log_dir = logs_dir as usize;
+    std::panic::set_hook(Box::new(move |info| {
+        let message = format!("PROBE PANIC: {info}");
+        let _ = crate::write_log(log_dir as *const c_char, 2, message.as_ptr(), message.len());
     }));
     if INSTALLED.set(()).is_err() {
         trace("probe: install_once skipped (already installed in this process)");
