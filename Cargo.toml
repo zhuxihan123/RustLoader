@@ -51,6 +51,7 @@ members = [
     "examples/api-combat",
     "examples/api-throw",
     "examples/config-basics",
+    "examples/config-blast",
     "examples/config-choice",
     "examples/declarative-weapon",
     "examples/api-selftest",

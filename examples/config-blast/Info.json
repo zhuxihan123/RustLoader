@@ -1,0 +1,10 @@
+{
+  "pkgId": "zhuxihan123.rustloader.test.config-blast",
+  "name": "Config Blast",
+  "author": "zhuxihan123",
+  "description": "New settings demo mod: power/mode drive a craftable blaster.",
+  "version": "0.1.1",
+  "versionCode": 1,
+  "dependence": [],
+  "support": { "android": { "arm64": true } }
+}

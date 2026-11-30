@@ -157,6 +157,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "config-blast"
+version = "0.1.1"
+dependencies = [
+ "rustloader-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "config-choice"
 version = "0.1.1"
 dependencies = [
