@@ -209,13 +209,17 @@ struct V2 {
 type DrawRect = unsafe extern "C" fn(Handle, Handle, Rect, Rgba);
 type DrawText = unsafe extern "C" fn(Handle, Handle, f32, f32, Rgba, f32, f32, f32, i32) -> V2;
 
-static MENU: OnceLock<Option<Menu>> = OnceLock::new();
+static MENU: Mutex<Option<Menu>> = Mutex::new(None);
 static MENU_READ_LOGGED: AtomicBool = AtomicBool::new(false);
-static MENU_TRIED: AtomicBool = AtomicBool::new(false);
+// MENU_TRIED was replaced by the lazy, re-creatable MENU mutex.
 static LOGS_DIR: AtomicUsize = AtomicUsize::new(0);
 static ROW_TEX: AtomicUsize = AtomicUsize::new(0);
 static ROW_TEX_SIZE: AtomicU64 = AtomicU64::new(0);
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+/// `Terraria.Main.get_gameMenu()`: set while no world is loaded. Textures and
+/// the sprite batch belong to the world's graphics state, so everything we
+/// cached for the pause menu has to be rebuilt after the world goes away.
+static GAME_MENU_GETTER: AtomicUsize = AtomicUsize::new(0);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
 unsafe impl Send for Menu {}
@@ -529,12 +533,6 @@ const ROW_BG: Rgba = Rgba {
     b: 90,
     a: 235,
 };
-const ROW_BG_HOT: Rgba = Rgba {
-    r: 40,
-    g: 80,
-    b: 150,
-    a: 245,
-};
 const ROW_TEXT: Rgba = Rgba {
     r: 255,
     g: 235,
@@ -599,8 +597,40 @@ fn icon_pixels() -> Vec<u8> {
     pixels
 }
 
+/// Drops everything tied to the world's graphics state. Called when the game
+/// returns to the main menu or shuts the settings UI down: textures created
+/// against the previous GraphicsDevice are dead after that.
+fn reset_menu(reason: &str) {
+    let had_menu = match MENU.lock() {
+        Ok(mut guard) => guard.take().is_some(),
+        Err(_) => false,
+    };
+    ROW_TEX.store(0, Ordering::Relaxed);
+    ROW_TEX_SIZE.store(0, Ordering::Relaxed);
+    PANEL_OPEN.store(false, Ordering::Relaxed);
+    CLICK_DOWN.store(false, Ordering::Relaxed);
+    MENU_READ_LOGGED.store(false, Ordering::Relaxed);
+    if had_menu {
+        emit("menu_reset", 0);
+        let _ = reason;
+    }
+}
+
+fn in_main_menu() -> bool {
+    let getter = GAME_MENU_GETTER.load(Ordering::Relaxed);
+    if getter == 0 {
+        return false;
+    }
+    let mut value = false;
+    unsafe { weapon::invoke_static(getter as Handle, &mut value) }.unwrap_or(false)
+}
+
 unsafe fn draw_menu() {
-    let Some(Some(menu)) = MENU.get() else {
+    let mut guard = match MENU.lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    let Some(menu) = guard.as_mut() else {
         return;
     };
     let Some(batch) = read_value::<Handle>(menu.batch, ptr::null_mut()) else {
@@ -728,10 +758,21 @@ unsafe fn draw_menu() {
 
 extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
     unsafe {
-        if !MENU_TRIED.swap(true, Ordering::Relaxed) {
+        if in_main_menu() {
+            reset_menu("world unloaded");
+            return;
+        }
+        let needs_menu = match MENU.lock() {
+            Ok(guard) => guard.is_none(),
+            Err(_) => false,
+        };
+        if needs_menu {
             let dir = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
             if !dir.is_null() {
-                let _ = MENU.set(install_menu(dir));
+                let menu = install_menu(dir);
+                if let Ok(mut guard) = MENU.lock() {
+                    *guard = menu;
+                }
             }
         }
         draw_menu()
@@ -740,6 +781,7 @@ extern "C" fn on_pause_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const
 
 extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
     emit("shutdown_ui", object as usize);
+    reset_menu("settings ui shut down");
 }
 
 extern "C" fn on_window_changed(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
@@ -957,6 +999,13 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     // pause-menu draw: creating a Texture2D before the GraphicsDevice exists
     // takes the process down.
     LOGS_DIR.store(logs_dir as usize, Ordering::Relaxed);
+
+    if let Some(getter) = patchlib_type_get_method_by_param_names {
+        let method = getter(main, c"get_gameMenu".as_ptr(), 0, ptr::null());
+        if !method.is_null() {
+            GAME_MENU_GETTER.store(method as usize, Ordering::Relaxed);
+        }
+    }
 
     let line = format!(
         "probe installed hooks=[{}] missing=[{}]",
