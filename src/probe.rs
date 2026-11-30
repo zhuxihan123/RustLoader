@@ -224,6 +224,7 @@ struct Menu {
     draw_rect: DrawRect,
     draw_text: DrawText,
     row_tex: Handle,
+    edge_tex: Handle,
     panel_tex: Handle,
     icon: Handle,
     screen_w: Slot,
@@ -390,6 +391,9 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mut row_pixel = [ROW_BG.r, ROW_BG.g, ROW_BG.b, ROW_BG.a];
     let row_tex = create_tex(1, 1, 4, row_pixel.as_mut_ptr(), row_pixel.len());
     trace(&format!("menu: row texture={:#x}", row_tex as usize));
+    let mut edge_pixel = [EDGE_BG.r, EDGE_BG.g, EDGE_BG.b, EDGE_BG.a];
+    let edge_tex = create_tex(1, 1, 4, edge_pixel.as_mut_ptr(), edge_pixel.len());
+    trace(&format!("menu: edge texture={:#x}", edge_tex as usize));
     let mut panel_pixel = [PANEL_BG.r, PANEL_BG.g, PANEL_BG.b, PANEL_BG.a];
     let panel_tex = create_tex(1, 1, 4, panel_pixel.as_mut_ptr(), panel_pixel.len());
     trace(&format!("menu: panel texture={:#x}", panel_tex as usize));
@@ -415,6 +419,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         draw_rect,
         draw_text,
         row_tex,
+        edge_tex,
         panel_tex,
         icon: icon_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
@@ -453,6 +458,12 @@ const WHITE: Rgba = Rgba {
     g: 255,
     b: 255,
     a: 255,
+};
+const EDGE_BG: Rgba = Rgba {
+    r: 70,
+    g: 105,
+    b: 160,
+    a: 240,
 };
 const PANEL_BG: Rgba = Rgba {
     r: 10,
@@ -537,8 +548,18 @@ unsafe fn draw_menu() {
         let y = height * 77 / 100;
         let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
         let bg = if inside { ROW_BG_HOT } else { ROW_BG };
-        let rect = Rect { x, y, w, h };
-        (menu.draw_rect)(batch, menu.row_tex, rect, WHITE);
+        (menu.draw_rect)(batch, menu.edge_tex, Rect { x, y, w, h }, WHITE);
+        (menu.draw_rect)(
+            batch,
+            menu.row_tex,
+            Rect {
+                x: x + 3,
+                y: y + 3,
+                w: w - 6,
+                h: h - 6,
+            },
+            WHITE,
+        );
         let side = h * 3 / 4;
         (menu.draw_rect)(
             batch,
