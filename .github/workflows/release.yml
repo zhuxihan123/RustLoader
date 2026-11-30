@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, e.g. v0.1.84
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,8 +18,12 @@ jobs:
   draft:
     name: draft release notes from CHANGELOG
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - uses: actions/setup-python@v5
         with:
@@ -25,7 +34,7 @@ jobs:
 
       - name: extract CHANGELOG section
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           python tools/changelog_section.py "$version" --out "${RUNNER_TEMP}/notes.md"
           cat "${RUNNER_TEMP}/notes.md"
 
@@ -33,8 +42,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" \
+          version="${RELEASE_TAG#v}"
+          gh release create "$RELEASE_TAG" --verify-tag \
             --draft \
             --title "RustLoader $version" \
             --notes-file "${RUNNER_TEMP}/notes.md"

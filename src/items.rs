@@ -309,6 +309,12 @@ unsafe fn consume(entry: &Entry, object: Handle) {
     }
 }
 
+// Ammunition is decremented by the native ammo-selection path, while directly
+// used items are decremented by the callback below.
+fn native_consumable(options: ItemOptions) -> bool {
+    options.consumable && options.use_style == 0
+}
+
 unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
     let entry = &*raw.cast::<Entry>();
     let fields = FIELDS.get().unwrap();
@@ -330,11 +336,7 @@ unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
     }
     for (field, value) in fields.flags.into_iter().zip([
         o.material,
-        // Vanilla only decrements a stack from its own `ItemCheck` consumption
-        // branch, which a custom item's use never reaches, so the loader consumes
-        // in `used()` instead. Leaving the flag on would consume twice if the
-        // engine branch ever fires.
-        false,
+        native_consumable(o),
         o.potion,
         o.auto_reuse,
         o.melee_damage > 0,
@@ -346,7 +348,7 @@ unsafe extern "C" fn defaults(raw: *mut Item, object: Handle) {
     // the hold pose the arm animation plays as a normal swing, which reads as the
     // wrong motion for a shortsword.
     if o.use_style == 3 {
-        set(fields.hold_style, object, 2_i32);
+        set(fields.hold_style, object, 2_u8);
     }
     set(fields.knockback, object, o.knockback);
     combat::defaults(entry, object);
@@ -370,7 +372,7 @@ unsafe extern "C" fn used(raw: *mut Item, player: Handle, item: Handle) {
         return;
     }
     audio::play(entry.owner.as_ptr(), 2, -1.0, -1.0);
-    if entry.options.consumable {
+    if entry.options.consumable && !native_consumable(entry.options) && !item.is_null() {
         consume(entry, item);
     }
     if let Some(callback) = entry.on_use {
@@ -474,6 +476,11 @@ mod tests {
             ..ItemOptions::default()
         };
         assert!(valid_use(ammo, false));
+        assert!(native_consumable(ammo));
+        assert!(!native_consumable(ItemOptions {
+            use_style: 9,
+            ..ammo
+        }));
         assert!(!valid_use(ammo, true));
         assert!(!valid_use(
             ItemOptions {

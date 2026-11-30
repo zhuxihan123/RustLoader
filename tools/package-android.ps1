@@ -2,7 +2,8 @@
     [string]$KernelLib,
     [string]$ModDir,
     [string]$ModLib,
-    [string]$ModOutput = 'RustMod-android-arm64.zip'
+    [string]$ModOutput = 'RustMod-android-arm64.zip',
+    [string]$OutputDir
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 默认没加载压缩程序集；pwsh 7 里这行也没坏处。
@@ -14,7 +15,8 @@ if (-not $ModDir) { $ModDir = Join-Path $root 'examples/hello' }
 if (-not $ModLib) { $ModLib = Join-Path $release 'libhello.so' }
 $ModDir = (Resolve-Path -LiteralPath $ModDir).Path
 $ModLib = (Resolve-Path -LiteralPath $ModLib).Path
-$dist = Join-Path $root 'dist'
+if (-not $OutputDir) { $OutputDir = Join-Path $root 'dist' }
+$dist = $OutputDir
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 function Write-Zip($Output, $Entries) {

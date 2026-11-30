@@ -21,7 +21,7 @@ RustLoader 不是"又一个 Lua 加载器"。它把整个模组编译成**原生
 
 | | |
 | --- | --- |
-| Loader 版本 | **0.1.84**（第一个公开测试版） |
+| Loader 版本 | **0.1.86**（第一个公开测试版） |
 | 状态 | 可用；范围与已知问题见 [docs/release-notes.md](docs/release-notes.md) |
 | SDK ABI | **25**（只追加，不重排） |
 | 游戏 | Terraria PE 1.4.6，Android arm64，单机 |
@@ -164,8 +164,11 @@ docs/               上手、错误、迁移、架构、贡献、真机测试、
 ## 现状与限制
 
 - 只验证 Android arm64 **单机**；联机、Windows、LuaLoader 互操作未验证。
-- 部分能力受 TEFKernel 导出限制（NPC 阶段、原版掉落、事件触发、原版商店），
-  相关示例会报告 `kernel lacks ...` 并安全结束，不会让加载器崩。
+- 部分能力受 TEFKernel 导出限制（**原版掉落表**的概率/条件/专家模式、
+  **把条目加进原版 NPC 商店**），相关调用会返回 `ModError::Unsupported` 或安全结束，
+  不会让加载器崩。NPC 阶段切换与事件开始条件已支持：前者用 `set_npc_action`
+  读 `life`/`state` 自驱（`examples/api-boss` 三段），后者用
+  `EventRules.can_start` + `random_chance`（`examples/api-event-dawn`）。
 - 短剑类武器的近战判定长度取自贴图帧宽：贴图 16×16 会比原版短一半，加载器在
   注册期给 WARN。
 - 性能债：热路径仍有按名查字段与 `format!` 分配，尚无 benchmark 门禁。

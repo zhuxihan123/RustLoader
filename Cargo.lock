@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "api-throw"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "rustloader"
-version = "0.1.84"
+version = "0.1.86"
 dependencies = [
  "libloading",
  "rustloader-sdk",

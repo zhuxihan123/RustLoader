@@ -63,39 +63,9 @@ mod 里填对 `use_style` 编号，再配 `set_item_attack` 指定弹幕，短�
 
 ## 两个例子
 
-### 1. 短剑（useStyle = 3）
+### 1. 短剑（useStyle = 13）
 
-短剑的核心是 `useStyle = 3`（刺击动画）+ 近距离接触伤害，通常不射弹幕。
-照抄原版短剑 Item 946 的配置（`useAnimation=22, useTime=22, damage=10, knockBack=5`）。
-原版短剑还带 **`holdStyle = 2`**（持握姿势），缺了它手臂会按普通挥砍播，看起来
-"动作不对"——加载器从 0.1.83 起在 `use_style == 3` 时自动补 `holdStyle = 2`，
-mod 侧不用填。
-
-另一个容易踩的坑是**贴图尺寸**：`Player.ItemCheck_GetMeleeHitbox`
-（`Source-1.4.5.8/PC/Terraria/Player.cs:45489`）用 `heldItemFrame.Width` 起算判定框，
-`useStyle == 3` 再乘 1.4。原版短剑贴图是 32×32，所以 16×16 的自制短剑判定长度只有
-原版一半，扎起来"特别短"。做短剑请用 32×32（或更大）的贴图。
-
-```rust
-context.register_item(ItemSpec {
-    name: c"PrismShiv",
-    display: c"棱光短剑",
-    tooltip: Some(c"快速刺击的近战短剑"),
-    width: 32,
-    height: 32,
-    rgba: &rgba,
-    options: ItemOptions {
-        use_style: 3,          // 短剑刺击
-        use_ticks: 22,         // 对应 useAnimation/useTime = 22
-        melee_damage: 10,      // 接触伤害，且自动置 melee 标志
-        knockback: 5.0,
-        auto_reuse: true,
-        ..Default::default()
-    },
-    on_use: None,
-})?;
-// 纯接触武器：不调 set_item_attack，或 projectile 填 0
-```
+原版铜短剑使用姿态 13，并生成一个短寿命的刺击攻击实体。Android 测试示例沿用这个入口，将武器配置为隐藏手持模型、关闭物品接触伤害，由短距离攻击实体结算命中。完整示例见 [api-throw](../examples/api-throw/src/lib.rs)。
 
 ### 2. 投掷物（手里剑式，useStyle = 1 + shoot）
 

@@ -1,7 +1,7 @@
 //! 短剑 + 投掷飞刀的最小测试 mod。
 //!
 //! 证明 RustLoader 无需改 loader 就能做：
-//! - 短剑（`use_style = 3` 刺击 + 近战接触伤害）
+//! - 短剑（`use_style = 13` + 短距离近战刺击）
 //! - 投掷飞刀（`use_style = 1` 甩出 + 自定义弹幕 + `hide_item` / `no_contact_damage`）
 //!
 //! 验证方式见 docs/use-styles.md。
@@ -12,30 +12,57 @@ use rustloader_sdk::{
 };
 
 const SHIV: &std::ffi::CStr = c"TestShiv";
+const SHIV_THRUST: &std::ffi::CStr = c"TestShivThrust";
 const KNIFE: &std::ffi::CStr = c"TestKnife";
 const KNIFE_BOLT: &std::ffi::CStr = c"TestKnifeBolt";
 
 fn init(context: &Context<'_>) -> InitResult {
-    // 1. 短剑：useStyle=3 刺击，纯接触伤害，不射弹幕。
-    // 贴图用 32x32 是为了对上原版短剑的判定长度：近战判定框宽度取自贴图帧宽
-    // （Player.ItemCheck_GetMeleeHitbox 用 heldItemFrame.Width），16x16 会比原版短一半。
+    // 原版铜短剑的使用动作由 useStyle 13 和短寿命攻击实体共同驱动。
+    context.register_projectile(
+        SHIV_THRUST,
+        32,
+        32,
+        &sprite32(c"shiv"),
+        ProjectileOptions {
+            lifetime: 12,
+            penetrate: -1,
+            range: 48.0,
+            on_tick: Some(thrust),
+            ..Default::default()
+        },
+    )?;
     context.register_item(ItemSpec {
         name: SHIV,
         display: c"测试短剑",
-        tooltip: Some(c"useStyle=3 刺击，验证短剑动作"),
+        tooltip: Some(c"朝瞄准方向短距离刺击"),
         width: 32,
         height: 32,
         rgba: &sprite32(c"shiv"),
         options: ItemOptions {
-            use_style: 3,
-            use_ticks: 22,
-            melee_damage: 10,
-            knockback: 5.0,
+            use_style: 13,
+            use_ticks: 12,
             auto_reuse: true,
             ..Default::default()
         },
         on_use: None,
     })?;
+    context.set_item_attack(
+        SHIV,
+        ItemAttack {
+            class: AttackClass::Melee,
+            damage: 10,
+            knockback: 5.0,
+            shoot_speed: 2.1,
+            hide_item: true,
+            no_contact_damage: true,
+            ..Default::default()
+        },
+    )?;
+    context.bind_item_projectile(
+        SHIV,
+        SHIV_THRUST,
+        rustloader_sdk::ProjectileTrigger::NormalUse,
+    )?;
     context.add_item_recipe(
         SHIV,
         1,
@@ -103,8 +130,20 @@ fn init(context: &Context<'_>) -> InitResult {
     Ok(())
 }
 
-/// 16x16 的短剑贴图按最近邻放大到 32x32：近战判定框宽度取自贴图帧宽，放大
-/// 后才能对上原版短剑的刺击长度。
+extern "C" fn thrust(frame: &mut rustloader_sdk::ProjectileFrame) {
+    let dx = frame.aim_x - frame.owner_x;
+    let dy = frame.aim_y - frame.owner_y;
+    let length = dx.hypot(dy);
+    if length <= f32::EPSILON {
+        return;
+    }
+    let progress = (12 - frame.time_left).clamp(0, 12) as f32 / 12.0;
+    let reach = 14.0 + 18.0 * (1.0 - (2.0 * progress - 1.0).abs());
+    frame.velocity_x = frame.owner_x + dx / length * reach - frame.x;
+    frame.velocity_y = frame.owner_y + dy / length * reach - frame.y;
+}
+
+/// 以最近邻放大短剑贴图。
 fn sprite32(kind: &std::ffi::CStr) -> [u8; 32 * 32 * 4] {
     let source = sprite(kind);
     let mut rgba = [0; 32 * 32 * 4];

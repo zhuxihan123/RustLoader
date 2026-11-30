@@ -1,13 +1,13 @@
-# 测试版发布说明（0.1.84）
+# 测试版发布说明（0.1.86）
 
 这是 RustLoader 的**第一个对外测试版**。目标不是"功能齐全"，而是：装上去能跑、
 出问题能自己定位、坏了一条能退回上一条。逐条变更见 `CHANGELOG.md`，这里只写
 测试者需要知道的。
 
-- 产物：`RustLoader-0.1.84-android-arm64.zip`
-- `version` 0.1.84 / `versionCode` 84 / `minVersion` 1.4.6 / 宿主 ABI 上限 25
+- 产物：`RustLoader-0.1.86-android-arm64.zip`
+- `version` 0.1.86 / `versionCode` 86 / `minVersion` 1.4.6 / 宿主 ABI 上限 25
 - 平台：Android arm64（单机）
-- 兼容：0.1.67 及以后编译的旧 mod 不用重编，直接能加载（清单里声明的 ABI 会原样
+- 兼容：既有模组发布包无需为了本次更新重编，前提是其清单 ABI 与自身使用的接口一致（清单里声明的 ABI 会原样
   协商给 mod，宿主上限 25；清单 ABI > 25 在开库前被拒）
 
 ## 安装
@@ -25,7 +25,7 @@
 
 | 期望 | 说明 |
 | --- | --- |
-| `rustloader 0.1.84 (ABI 25) starting` | 版本与 ABI 协商的锚点；每次装载写一行 |
+| `rustloader 0.1.86 (ABI 25) starting` | 版本与 ABI 协商的锚点；每次装载写一行 |
 | `dev-scan: N/M mod(s) loaded` | 只有开过 dev-scan 才有 |
 | 没有 `init failed` / `cleanup incomplete` | 有的话按 `docs/troubleshooting.md` 抓版本行+复现动作 |
 
@@ -63,8 +63,10 @@
 2. **召唤物词缀**：已显式清零 `prefix/rare/scale` 并打日志；真机上是否彻底消失
    还没确认。若仍出现，请截图 + 贴 `Summon item defaults` 那行。
 3. **联机**：不支持，明确后置（先单机稳定）。
-4. **内核缺口**：NPC 阶段切换、原版掉落表、事件触发条件、原版商店条目——TEFKernel
-   没导出这些，加载器侧做不了；mod 遇到会安全退出并写日志，不崩游戏。
+4. **内核缺口**：原版掉落表（概率/条件/专家模式）与把条目加进原版 NPC 商店——
+   TEFKernel 没导出这些，加载器侧做不了；mod 遇到会拿到 `Unsupported` 或安全退出，
+   不崩游戏。NPC 阶段切换与事件开始条件已经支持（`set_npc_action` 自驱 /
+   `EventRules.can_start`）。
 5. **dev-scan 与 TEF 禁用冲突**：同一个包 ID 在 TEF 里被禁用、又写进 dev-scan 时，
    仍会按 dev-scan 加载。这是已知限制，不要同时用。
 6. **覆盖安装/失败回滚**：回滚与隔离区逻辑已按日志验证过主要路径，但"新版覆盖旧版"
@@ -74,7 +76,7 @@
 
 ## 出问题怎么反馈
 
-1. 先记下**版本行**（`rustloader 0.1.84 (ABI 25) starting`）和**你做了什么**。
+1. 先记下**版本行**（`rustloader 0.1.86 (ABI 25) starting`）和**你做了什么**。
 2. 附上三样：该 mod 的 `rustloader.log`、加载器自己的 `rustloader.log`、`logcat`
    里搜 `RustLoader` 的片段。
 3. 一条日志没出现不等于没发生——只说明那条打点没被走到。先看 `docs/troubleshooting.md`

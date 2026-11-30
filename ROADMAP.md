@@ -27,9 +27,11 @@
   记录基线，再定回归阈值。现状是"知道有按名查字段与 `format!` 分配，但没有数字"。
 - **隔离区注销拒绝的专项测试**：需要 `test-refusal` 构建，让内核第一次拒绝注销，
   断言同 ID 不重跑 init、`cleanup_loader` 返回失败、允许后隔离区清空。
-- **内核缺口**：NPC 阶段、原版掉落、事件触发、原版商店依赖 TEFKernel 导出，
-  上游没有就只能报 `kernel lacks ...` 并安全结束。上游一出，按
-  [contributing.md](docs/contributing.md) 的链路补能力。
+- **内核缺口**：原版掉落表（概率/条件/专家模式）与把条目加进原版 NPC 商店依赖
+  TEFKernel 导出，上游没有就只能报 `kernel lacks ...` 并安全结束。NPC 阶段切换与
+  事件开始条件不在此列：前者用 `set_npc_action` 的 `life`/`state` 自驱
+  （`examples/api-boss`），后者用 `EventRules.can_start`（`examples/api-event-dawn`）。
+  上游一出，按 [contributing.md](docs/contributing.md) 的链路补能力。
 - **dev-scan 与 TEF 禁用同 ID 的边界**：现在禁用不走 dev-scan，是已知限制，
   要么做清楚要么写得更清楚。
 

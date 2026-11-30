@@ -24,11 +24,11 @@ pwsh -File ./tools/release.ps1 -Ndk 'C:/ndk' -KernelLib 'C:/libtefkernel.windows
 2. 跑 `tools/test_*.py` 全部工具自测。
 3. `tools/check_links.py`：文档里没有指向空文件的相对链接。
 4. `tools/build-android.ps1`：交叉编译整个 workspace，打包加载器与全部示例。
-5. 把加载器包复制成 `dist/RustLoader-<版本>-android-arm64.zip`。
+5. 在独立暂存目录验证加载器元数据，再保存成 `dist/RustLoader-<版本>-android-arm64.zip`。
 6. 生成 `dist/SHA256SUMS.txt`（sha256 + 文件名 + 字节数）。
 7. 从 `CHANGELOG.md` 抽本版小节，生成 `dist/RELEASE-<版本>.md`（附产物表）。
 
-`-SkipGates` 只重打产物；`-SkipBuild` 只重算校验和与说明。
+`-SkipGates` 只重打产物；`-SkipBuild` 只为已存在、内嵌版本相符的 Loader 包重算校验和与说明。
 
 ## 手动发布（没有 NDK / 内核库时）
 
@@ -37,7 +37,7 @@ TEFKernel 动态库（导出 TEFPkg API）来生成 `rustloader.tefpkg`。
 
 ```powershell
 pwsh -File ./tools/check.ps1
-pwsh -File ./tools/release.ps1 -SkipBuild      # 只校验 + 算校验和 + 写说明
+pwsh -File ./tools/release.ps1 -SkipBuild      # 仅使用现有的当前版本 Loader 包
 ```
 
 没有内核库也能发**示例包**（不含 `rustloader.tefpkg`），但要明确告诉用户
@@ -49,7 +49,7 @@ pwsh -File ./tools/release.ps1 -SkipBuild      # 只校验 + 算校验和 + 写�
 | --- | --- |
 | `RustLoader-<版本>-android-arm64.zip` | 加载器安装包（TEF 导入） |
 | `RustLoader-<示例名>-android-arm64.zip` | 示例模组，可单独安装 |
-| `SHA256SUMS.txt` | 全部 zip 的校验和 |
+| `SHA256SUMS.txt` | 本轮构建产物的校验和 |
 | `RELEASE-<版本>.md` | 发布说明正文（CHANGELOG 小节 + 产物表） |
 
 安装包命名里的平台后缀必须保留：TEF 按 `android.arm64` 选 `.so`。
@@ -69,7 +69,7 @@ git tag -a v0.1.84 -m "RustLoader 0.1.84"
 git push origin main v0.1.84
 ```
 
-然后在 GitHub 上新建 Release：正文用 `dist/RELEASE-<版本>.md`，附件放
+推送版本 tag 后，GitHub 工作流会创建 Release 草稿。也可在 Actions 手动指定已存在的 tag。正文用 `dist/RELEASE-<版本>.md`，附件放
 加载器包、示例包和 `SHA256SUMS.txt`。**不要**把 `dist/` 提交进仓库
 （已在 `.gitignore`）。
 

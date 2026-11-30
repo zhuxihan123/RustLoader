@@ -207,6 +207,7 @@ static PORTRAIT_ARRAYS: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static HOUSING_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static DRAWING_HOUSE_BANNERS: Cell<bool> = const { Cell::new(false) };
 }
 
 extern "C" fn begin_housing_draw(_: Handle, _: *mut Handle, _: *const c_void, _: Handle) -> bool {
@@ -216,6 +217,26 @@ extern "C" fn begin_housing_draw(_: Handle, _: *mut Handle, _: *const c_void, _:
 
 extern "C" fn end_housing_draw(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
     HOUSING_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+}
+
+extern "C" fn begin_house_banners(
+    object: Handle,
+    args: *mut Handle,
+    signature: *const c_void,
+    result: Handle,
+) -> bool {
+    DRAWING_HOUSE_BANNERS.set(true);
+    begin_housing_draw(object, args, signature, result)
+}
+
+extern "C" fn end_house_banners(
+    object: Handle,
+    args: *mut Handle,
+    result: Handle,
+    signature: *const c_void,
+) {
+    DRAWING_HOUSE_BANNERS.set(false);
+    finish_housing_refresh(object, args, result, signature);
 }
 
 extern "C" fn finish_housing_refresh(
@@ -321,10 +342,9 @@ extern "C" fn town_head(_: Handle, args: *mut Handle, _: *const c_void, result: 
     }) else {
         return false;
     };
-    let index = entry.data.head_index.load(Ordering::Acquire);
-    if index < 0 {
+    let Some(index) = housing_portrait_index(&entry.data) else {
         return false;
-    }
+    };
     unsafe { result.cast::<c_int>().write_unaligned(index) };
     true
 }
@@ -346,12 +366,21 @@ extern "C" fn town_head_for_npc(
     let Some(entry) = registry.values().find(|entry| town_entry(entry, npc)) else {
         return false;
     };
-    let index = entry.data.head_index.load(Ordering::Acquire);
-    if index < 0 {
+    let Some(index) = housing_portrait_index(&entry.data) else {
         return false;
-    }
+    };
     unsafe { result.cast::<c_int>().write_unaligned(index) };
     true
+}
+
+fn housing_portrait_index(data: &Data) -> Option<c_int> {
+    let index = data.head_index.load(Ordering::Acquire);
+    if unsafe { town_portrait_exists(data, index) } {
+        return Some(index);
+    }
+    data.portrait_pending.store(true, Ordering::Release);
+    // The banner renderer dereferences its portrait unconditionally.
+    DRAWING_HOUSE_BANNERS.get().then_some(1) // Vanilla Guide portrait.
 }
 
 unsafe fn install_town_hooks(
@@ -430,8 +459,8 @@ unsafe fn install_town_hooks(
             main,
             c"DrawNPCHousesInWorld",
             0,
-            begin_housing_draw,
-            Some(end_housing_draw),
+            begin_house_banners,
+            Some(end_house_banners),
         ),
         (npc, c"TypeToDefaultHeadIndex", 1, town_head, None),
         (profiles, c"GetHeadIndexSafe", 1, town_head_for_npc, None),
@@ -994,6 +1023,13 @@ unsafe extern "C" fn npc_defaults(raw: *mut Npc, object: Handle) {
     }
     if data.options.town {
         set(data.housing_category, object, 0_i32);
+        let id = (*raw).id;
+        if id > 0 && !register_town_ids(data, id) {
+            data.log(
+                2,
+                "Town NPC defaults: could not register bestiary or NPC name ID",
+            );
+        }
     }
     for &(field, value) in &data.flags {
         set(field, object, value);
@@ -1241,6 +1277,19 @@ unsafe fn append_static_array<T: Copy>(
         };
     patchlib_object_unroot.unwrap()(root);
     saved
+}
+
+unsafe fn town_portrait_exists(data: &Data, index: c_int) -> bool {
+    if index < 0 || data.head_assets.is_null() {
+        return false;
+    }
+    let assets = static_array(data.head_assets);
+    let mut asset: Handle = ptr::null_mut();
+    !assets.is_null()
+        && (index as usize) < patchlib_array_length.unwrap()(assets)
+        && patchlib_array_at.unwrap()(assets, index as usize, ptr::from_mut(&mut asset).cast())
+        && !asset.is_null()
+        && *data.head_asset.lock().unwrap() == (index, asset as usize)
 }
 
 unsafe fn prepare_town_portrait(data: &Data) -> Result<(), &'static str> {

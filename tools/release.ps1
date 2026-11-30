@@ -1,4 +1,4 @@
-﻿# 发布一个版本：跑门禁 → 构建全部产物 → 生成校验和与发布说明
+# 发布一个版本：跑门禁 → 构建全部产物 → 生成校验和与发布说明
 #
 # 用法（仓库根目录）：
 #   pwsh -File ./tools/release.ps1 -Ndk 'C:/ndk' -KernelLib 'C:/libtefkernel.windows.x86_64.dll'
@@ -9,16 +9,17 @@
 param(
     [string]$Ndk,
     [string]$KernelLib,
+    [string]$Python,
     [switch]$SkipGates,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$started = Get-Date
 
 function Step([string]$message) {
     Write-Host ""
@@ -36,17 +37,33 @@ $match = [regex]::Match($cargo, '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"')
 if (-not $match.Success) { Fail 'Cargo.toml 里找不到 version' }
 $version = $match.Groups[1].Value
 Step "版本 $version"
+if (-not $SkipBuild -and -not $KernelLib) {
+    Fail '构建 Loader 发布包必须提供 -KernelLib'
+}
+$pythonCandidates = @($Python, $env:RUSTLOADER_PYTHON, $env:PYTHON, 'py', 'python3', 'python')
+$python = $null
+foreach ($candidate in $pythonCandidates) {
+    if (-not $candidate) { continue }
+    $command = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $command) { continue }
+    try {
+        $output = (& $command.Source --version 2>&1) -join ' '
+        if ($LASTEXITCODE -eq 0 -and $output -match 'Python 3\.') {
+            $python = $command.Source
+            break
+        }
+    } catch { }
+}
+if (-not $python) { Fail '未找到 Python 3，请用 -Python 指定解释器' }
 
 # ---- 门禁 ----
 if (-not $SkipGates) {
     Step '门禁：check.ps1（fmt / cargo check / 能力表 / 版本 / 清单 ABI）'
-    & "$PSScriptRoot/check.ps1"
-    if ($LASTEXITCODE -ne 0) { Fail 'check.ps1 失败' }
+    & "$PSScriptRoot/check.ps1" -Python $python
+
 
     Step '门禁：工具自测'
-    $python = $env:RUSTLOADER_PYTHON
-    if (-not $python) { $python = $env:PYTHON }
-    if (-not $python) { $python = 'python' }
     Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'test_*.py' |
         Sort-Object Name |
         ForEach-Object {
@@ -59,50 +76,61 @@ if (-not $SkipGates) {
     if ($LASTEXITCODE -ne 0) { Fail '文档链接检查失败' }
 }
 
-# ---- 构建 ----
-if (-not $SkipBuild) {
-    Step '构建 Android 产物（加载器 + 全部示例）'
-    # 具名参数要用哈希表 splat；数组 splat 会按位置传，-KernelLib 会被当成 -Api 的值
-    $buildArgs = @{}
-    if ($Ndk) { $buildArgs['Ndk'] = $Ndk }
-    if ($KernelLib) { $buildArgs['KernelLib'] = $KernelLib }
-    & "$PSScriptRoot/build-android.ps1" @buildArgs
-    if (-not $? -or $LASTEXITCODE -ne 0) { Fail 'build-android.ps1 失败' }
-}
-
+# ---- 构建或重新校验 ----
 $dist = Join-Path $root 'dist'
-if (-not (Test-Path -LiteralPath $dist)) { Fail '没有 dist/，先构建一次' }
+$versionedName = "RustLoader-$version-android-arm64.zip"
+$namedLoader = Join-Path $dist $versionedName
 
-$loader = Join-Path $dist 'RustLoader-android-arm64.zip'
-if (Test-Path -LiteralPath $loader) {
-    $named = Join-Path $dist "RustLoader-$version-android-arm64.zip"
-    Copy-Item -LiteralPath $loader -Destination $named -Force
-    Write-Host "加载器包：$named"
-} else {
-    Write-Host '警告：没找到加载器包，只处理已有产物' -ForegroundColor Yellow
-}
-
-# ---- 校验和 ----
-Step '生成 SHA256SUMS.txt'
-# 只收本次要发的包。dist/ 里还留着历史版本的产物，两步过滤：
-#   1) 构建过：只留本次运行写出的文件（-SkipBuild 时无法区分，会给警告）
-#   2) 同族只留最新：RustLoader-api-boss 与 RustLoader-api-boss-0.1.2 算一族
-$candidates = Get-ChildItem -LiteralPath $dist -Filter '*.zip'
-if (-not $SkipBuild) {
-    $candidates = $candidates | Where-Object { $_.LastWriteTime -ge $started }
-}
-else {
-    Write-Host '警告：-SkipBuild 无法区分新旧，dist/ 里已有的包都会计入' -ForegroundColor Yellow
-}
-$families = @{}
-foreach ($zip in $candidates) {
-    $key = $zip.Name -replace '(-\d+\.\d+\.\d+)?-android-arm64\.zip$', ''
-    if (-not $families.ContainsKey($key) -or $zip.LastWriteTime -gt $families[$key].LastWriteTime) {
-        $families[$key] = $zip
+function Assert-LoaderPackage([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "缺少加载器包：$Path" }
+    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $infoEntry = $zip.GetEntry('Info.json')
+        if (-not $infoEntry -or -not $zip.GetEntry('Manifest.json') -or
+            -not $zip.GetEntry('rustloader.tefpkg')) {
+            throw "加载器包缺少必要文件：$Path"
+        }
+        $reader = [IO.StreamReader]::new($infoEntry.Open())
+        try { $info = $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+        if ($info.version -ne $version -or $info.pkgId -ne 'zhuxihan123.rustloader') {
+            throw "加载器包的版本或包 ID 与本次发布不一致：$Path"
+        }
+    } finally {
+        $zip.Dispose()
     }
 }
-$zips = @($families.Values | Sort-Object Name)
-if ($zips.Count -eq 0) { Fail 'dist/ 里没有本次构建的包（先跑一次完整发布，别只 -SkipBuild）' }
+
+if ($SkipBuild) {
+    Assert-LoaderPackage $namedLoader
+    $zips = @(Get-Item -LiteralPath $namedLoader)
+    Write-Host '-SkipBuild：只为当前版本的 Loader 包生成发布记录'
+} else {
+    Step '构建 Android 产物（加载器 + 示例）'
+    New-Item -ItemType Directory -Path $dist -Force | Out-Null
+    $staging = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    try {
+        $buildArgs = @{ KernelLib = $KernelLib; OutputDir = $staging }
+        if ($Ndk) { $buildArgs.Ndk = $Ndk }
+        & "$PSScriptRoot/build-android.ps1" @buildArgs
+        if (-not $? -or $LASTEXITCODE -ne 0) { throw 'build-android.ps1 失败' }
+        $loader = Join-Path $staging 'RustLoader-android-arm64.zip'
+        Assert-LoaderPackage $loader
+        Rename-Item -LiteralPath $loader -NewName $versionedName
+        $zips = @(Get-ChildItem -LiteralPath $staging -File -Filter '*.zip' |
+            Sort-Object Name | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $dist -Force -PassThru
+            })
+    } finally {
+        Get-ChildItem -LiteralPath $staging -Force -File | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Force
+        }
+        Remove-Item -LiteralPath $staging
+    }
+}
+
+Step '生成 SHA256SUMS.txt'
 $lines = foreach ($zip in $zips) {
     $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "{0}  {1}  {2}" -f $hash, $zip.Name, $zip.Length
@@ -114,9 +142,6 @@ Write-Host "校验和：$sumsPath（$($zips.Count) 个包）"
 
 # ---- 发布说明 ----
 Step "生成 RELEASE-$version.md"
-$python = $env:RUSTLOADER_PYTHON
-if (-not $python) { $python = $env:PYTHON }
-if (-not $python) { $python = 'python' }
 $notesPath = Join-Path $dist "RELEASE-$version.md"
 & $python "$PSScriptRoot/changelog_section.py" $version --out $notesPath
 if ($LASTEXITCODE -ne 0) { Fail "CHANGELOG 里没有 $version 的小节" }
