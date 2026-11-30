@@ -850,6 +850,12 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 // 按住期间像原版的 channel 一样把物品使用时间顶上，
                 // 否则 itemTime 归零会让游戏再生成一个链球。
                 keep_held(game, owner);
+                // 原版链球没有存活时间限制：按住时既挂在空中也躺在原地，
+                // 所以每帧把剩余时间续上，不然 240 帧后会在玩家脚边凭空消失。
+                set(game.time, instance, o.lifetime);
+                // 回收状态会关掉方块碰撞（穿墙飞回来），悬挂时要重新打开，
+                // 否则链球会直接掉进地里。
+                set(game.tile, instance, o.tile_collide);
                 velocity = Vec2 {
                     x: velocity.x * 0.95,
                     y: velocity.y + 0.8,
