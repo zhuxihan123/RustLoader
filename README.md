@@ -22,6 +22,8 @@ AI 改完代码可以自己验证，不需要每次都进真机看 `logcat`。
 - **能力可查询**：每个能力有 `Feature` 与所需 ABI，运行时可先问 `supports()`。
 - **开放**：类型化 API 之上还有原始层 `unsafe { ctx.kernel() }`，
   尚未封装的能力不必等 SDK 发版。
+- **稳定**：破坏性变更已冻结（[docs/compatibility.md](docs/compatibility.md)），
+  编译一次、声明一次 `api_version`，之后升级加载器不用重写。
 
 ## 快速开始（5 分钟）
 

@@ -12,6 +12,7 @@
 | 查某个能力需要哪个内核/加载器版本 | [capabilities.md](capabilities.md)（自动生成） |
 | 运行时报错看不懂 | [errors.md](errors.md) |
 | 把旧代码升级到结构化错误 API | [migration-0.1.67.md](migration-0.1.67.md) |
+| 担心以后升级要反复适配 | [compatibility.md](compatibility.md)（破坏性变更已冻结） |
 | 想改加载器或 SDK 本身 | [architecture.md](architecture.md)、[contributing.md](contributing.md) |
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |

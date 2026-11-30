@@ -33,6 +33,7 @@
 6. 不设 `panic = "abort"`；`cleanup` 里不 panic、不阻塞。
 7. 名字参数（物品/弹幕/NPC）用 `c"name"` 字面量（`&CStr`），不是 `"name"`。
 8. `cargo check -p <crate>` 通过再加下一个能力，不一次改五个模块。
+9. 不改破坏性接口：ABI 只追加、SDK 只加不删，见 [docs/compatibility.md](docs/compatibility.md)。
 
 ## 常用命令
 
