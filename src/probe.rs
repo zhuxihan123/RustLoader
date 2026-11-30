@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -226,7 +226,10 @@ static MOUSE_LEFT_SETTER: AtomicUsize = AtomicUsize::new(0);
 static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
 static FRAME_X: AtomicI32 = AtomicI32::new(-1);
 static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
-static PRESS_COUNT: AtomicU32 = AtomicU32::new(0);
+static LAST_PRESS_X: AtomicI32 = AtomicI32::new(0);
+static LAST_PRESS_Y: AtomicI32 = AtomicI32::new(0);
+static LAST_PRESS_HIT: AtomicI32 = AtomicI32::new(0);
+static LAST_PRESS_NEW: AtomicBool = AtomicBool::new(false);
 static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -1255,30 +1258,22 @@ unsafe fn capture_touch() {
 
     if edge {
         let hit = hit_test(menu, x, y);
-        let press_count = PRESS_COUNT.fetch_add(1, Ordering::Relaxed);
-        if press_count < 20 {
-            trace_line(&format!(
-                "press x={x} y={y} panel={} {} {} {} back={} {} {} {} hit={}",
-                panel.x,
-                panel.y,
-                panel.w,
-                panel.h,
-                back_rect(panel).x,
-                back_rect(panel).y,
-                back_rect(panel).w,
-                back_rect(panel).h,
-                match hit {
-                    Some(Hit::Back) => "back",
-                    Some(Hit::ModRow(_)) => "mod",
-                    Some(Hit::Toggle(_)) => "toggle",
-                    Some(Hit::Cycle(_, _)) => "cycle",
-                    Some(Hit::Step(_, _)) => "step",
-                    Some(Hit::Slider(_)) => "slider",
-                    Some(Hit::Value(_)) => "value",
-                    None => "none",
-                }
-            ));
-        }
+        LAST_PRESS_X.store(x, Ordering::Relaxed);
+        LAST_PRESS_Y.store(y, Ordering::Relaxed);
+        LAST_PRESS_HIT.store(
+            match hit {
+                Some(Hit::Back) => 1,
+                Some(Hit::ModRow(_)) => 2,
+                Some(Hit::Toggle(_)) => 3,
+                Some(Hit::Cycle(_, _)) => 4,
+                Some(Hit::Step(_, _)) => 5,
+                Some(Hit::Slider(_)) => 6,
+                Some(Hit::Value(_)) => 7,
+                None => 0,
+            },
+            Ordering::Relaxed,
+        );
+        LAST_PRESS_NEW.store(true, Ordering::Relaxed);
         menu.ui.press_pos = Some((x, y));
         menu.ui.press_hit = hit;
         menu.ui.dragging = false;
@@ -1532,6 +1527,22 @@ unsafe fn draw_menu() {
     }
 
     let panel = panel_rect(width, height);
+    if LAST_PRESS_NEW.swap(false, Ordering::Relaxed) {
+        trace_line(&format!(
+            "press x={} y={} panel={} {} {} {} back={} {} {} {} hit={}",
+            LAST_PRESS_X.load(Ordering::Relaxed),
+            LAST_PRESS_Y.load(Ordering::Relaxed),
+            panel.x,
+            panel.y,
+            panel.w,
+            panel.h,
+            back_rect(panel).x,
+            back_rect(panel).y,
+            back_rect(panel).w,
+            back_rect(panel).h,
+            LAST_PRESS_HIT.load(Ordering::Relaxed),
+        ));
+    }
     if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
         trace_line(&format!(
             "draw: panel {} {} {} {}",
@@ -1781,6 +1792,21 @@ unsafe fn draw_menu() {
 
     if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
         trace_line("draw: content done");
+    }
+    // Debug overlay: mark the finger position and outline the hit areas so a
+    // screenshot shows whether drawing and touch share one coordinate space.
+    {
+        let mx = FRAME_X.load(Ordering::Relaxed);
+        let my = FRAME_Y.load(Ordering::Relaxed);
+        if mx >= 0 && my >= 0 {
+            paint(menu.fill_tex, mx - 12, my - 1, 24, 3);
+            paint(menu.fill_tex, mx - 1, my - 12, 3, 24);
+        }
+        let b = back_rect(panel);
+        paint(menu.fill_tex, b.x, b.y, b.w, 2);
+        paint(menu.fill_tex, b.x, b.y + b.h - 2, b.w, 2);
+        paint(menu.fill_tex, b.x, b.y, 2, b.h);
+        paint(menu.fill_tex, b.x + b.w - 2, b.y, 2, b.h);
     }
     {
         let (track, thumb) = scroll_thumb(panel, total.max(content.h), content.h, scroll);
