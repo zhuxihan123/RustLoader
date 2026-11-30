@@ -20,12 +20,20 @@ RULES = (
 )
 
 
+def configure_output():
+    """控制台沿用系统代码页；被重定向（管道/文件）时统一 UTF-8，避免两边乱码。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            encoding = (stream.encoding or "").replace("-", "").lower()
+            if stream.isatty() and encoding != "utf8":
+                continue
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            continue
+
+
 def main():
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, OSError):
-        pass
+    configure_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, help="RustLoader 战斗模组日志")
     parser.add_argument("--focus", choices=("flail", "charge", "beam"), default="flail")

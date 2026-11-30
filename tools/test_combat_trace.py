@@ -96,11 +96,19 @@ def bad_range(log_directory):
     assert "行号范围无效" in output, output
 
 
-def main():
+def configure_output():
+    """控制台沿用系统代码页；被重定向时统一 UTF-8（子进程输出按 UTF-8 解码）。"""
+    stream = sys.stdout
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, OSError):
+        encoding = (stream.encoding or "").replace("-", "").lower()
+        if not (stream.isatty() and encoding != "utf8"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError, ValueError):
         pass
+
+
+def main():
+    configure_output()
     failures = 0
     for name, function in CASES:
         try:
