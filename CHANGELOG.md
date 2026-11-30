@@ -1,0 +1,49 @@
+# 更新日志
+
+本项目的版本号在 `Cargo.toml`、`Info.json`、`README.md` 三处保持一致，由
+`python tools/check_versions.py` 校验。破坏性变更遵循 `docs/compatibility.md`
+的冻结规则：ABI 只追加、SDK 只加不删。
+
+## 未发布（开发中）
+
+### 新增
+- **dev-scan（实验性，opt-in）**：开发期目录扫描，让 mod 在改完后不用走 TEF
+  管理器导入也能加载。默认关闭，开关是 `<mods>/zhuxihan123.rustloader/dev-scan`
+  （一行一个包 ID）。详见 `docs/install-flow.md`。
+- **自测电池**：SDK 新增 `log_check!` 宏，mod 自己跑用例并打印
+  `SELFTEST case=... status=PASS|FAIL` 与 `SELFTEST SUMMARY passed=N failed=M`；
+  `tools/triage_log.py` 会识别并单独统计。样例见 `examples/api-selftest`。
+- **声明式 mod（第一批）**：`tools/modc.py` 把 `mod.toml` 编译成 Rust 代码，
+  支持物品 + 武器 + 自定义弹幕 + 配方。详见 `docs/declarative-toml.md`。
+- **一键工具链**：`tools/newmod.py`（生成 mod 骨架）、
+  `tools/device-test.ps1`（一键真机测试）、`tools/push-mod.ps1`（推包助手）、
+  `tools/status.py`（进度自查）。
+
+### 修复
+- 物品内部名只收裸名（字母/数字/下划线，≤64，不能带 `/`）；`modc` 现在会
+  自动剥掉 `mod.id/` 前缀，否则真机报 `invalid or duplicate item name`。
+- `dev_scan` 现在走与正常加载一致的配方事务（`recipes::begin/commit`），
+  否则 `add_item_recipe` 报 `code -1`。
+- 移除 `init_mod` 里从未命中的 dev-scan 分支，消除潜在的重复扫描。
+
+### 破坏性变更
+- `Result<(), &'static str>` → `ModResult<()>`（结构化错误），发生在 0.1.67，
+  是最后一个计划内的破坏；此后再无破坏。详见 `docs/migration-0.1.67.md`。
+
+## 0.1.70
+
+- dev-scan 配方事务修复；裸名规则；真机自测 `passed=8 failed=0`，
+  声明式示例注册成功，`dev-scan: 2/2 mod(s) loaded`。
+
+## 0.1.69
+
+- dev-scan 首次真机跑通；裸名规则落地。
+
+## 0.1.68
+
+- 仅版本号与 versionCode 规范化（对应"版本号不变"问题）。
+
+## 0.1.67
+
+- 基线（`baseline-0.1.67`）：结构化错误 `ModError`、能力协商
+  （`Capabilities`/`Feature`/`supports`/`require`）、原始层逃生舱 `kernel()`。

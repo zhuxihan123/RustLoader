@@ -70,8 +70,8 @@
     {
       "id": "release-notes",
       "title": "版本号统一、发布说明、仓库地址",
-      "status": "todo",
-      "note": "Cargo.toml / Info.json / README / 接力棒 的版本号要一致，发正式版前打 tag。"
+      "status": "doing",
+      "note": "CHANGELOG.md 已建；check_versions.py 保证 Cargo/Info/README 一致。待做：发正式版前打 tag、补 GitHub 仓库地址（需用户提供 URL）。"
     },
     {
       "id": "kernel-gaps",

@@ -133,6 +133,7 @@ pwsh -File .\tools\build-android.ps1 -Ndk 'D:\NDK' -KernelLib 'D:\TEFKernel.dll'
 
 ## 参考
 
+- [CHANGELOG.md](CHANGELOG.md)：版本与变更历史
 - [TEFKernel-KernelLoader](https://github.com/eternalfuture-e38299/TEFKernel-KernelLoader)：
   ModLoader ABI
 - [LuaLoader](https://github.com/lzup333/LuaLoader)：配方、资源布局、TEFPkg 约定
