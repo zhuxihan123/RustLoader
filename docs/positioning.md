@@ -265,9 +265,10 @@ AI 只需填数据，不写 Rust，也不容易写错类型。
 | --- | --- | --- |
 | P0 | **CI 构建模板**（`build-mod.yml`） | 直接决定有没有人用；零安装出包 |
 | P1 | 反射口第 1 层 + 示例 | 补上唯一的结构性被动点，AI 自己就能试错 |
-| P2 | bench 三场景 + 报告工具 | 把"更快"从主张变成数字 |
-| P3 | 反射口第 2 层（声明式绑定） | 让 AI 完全不写 Rust |
-| P4 | 短剑逐帧、召唤词缀、飞刀重力 | 内容质量问题，不影响框架定位 |
+| P2 | **游戏内配置浮层**（第 10 节） | LuaLoader 有 `mod.on_gui`，这边没有；"调设置/开 mod"是刚需 |
+| P3 | bench 三场景 + 报告工具 | 把"更快"从主张变成数字 |
+| P4 | 反射口第 2 层（声明式绑定） | 让 AI 完全不写 Rust |
+| P5 | 短剑逐帧、召唤词缀、飞刀重力 | 内容质量问题，不影响框架定位 |
 
 ## 9. 明确不做
 
@@ -275,3 +276,67 @@ AI 只需填数据，不写 Rust，也不容易写错类型。
 - 不重排 ABI：只追加，不破坏已发布 mod。
 - 不暴露全量 `patch` 作为正式能力：避免热路径与稳定性风险。
 - 不承诺"彻底完善端口"：以闭环 + 覆盖率指标为准（见 `docs/status.json`）。
+
+## 10. 游戏内原生界面（可行性评估）
+
+问题：**能不能在游戏里画自己的界面**——调 mod 设置、开关 mod、切材质包。
+
+### 10.1 结论
+
+**能，而且基础件已经在仓库里了**，缺的是一层 SDK 出口和一层控件代码。目前 `sdk/src` 里**没有任何绘制 API**（`grep -i "draw|sprite|gui"` 只命中注释），所以 mod 作者今天做不到，但加载器自己已经在这条路上跑：
+
+| 需要的件 | 现状 | 位置 |
+| --- | --- | --- |
+| 进入绘制时机 | 已 hook 住 UI 绘制方法（此时 `SpriteBatch` 已 `Begin`） | `src/npc.rs:411-460`：`Main.DrawInterface_38_MouseCarriedObject`、住房菜单 `Draw`、`Main.DrawNPCHousesInWorld` |
+| 创建贴图 | 内核导出 `terraria_texture2d_create(w,h,format,buf,size)` + `terraria_asset_create` | `src/weapon.rs:43-51`；已用于物品/弹幕/NPC/护甲贴图（`src/items.rs:221`、`src/projectile:599`、`src/npc.rs:1460`、`src/armor_visual.rs:70`） |
+| 画矩形 | 用 `TextureAssets.MagicPixel` 的 1×1 贴图拉伸即可（原版 UI 就这么做） | 原版 `Main.cs:28475` 等 |
+| 画文字 | `Utils.DrawBorderString(spriteBatch, text, Vector2, Color, ...)`，需托管字符串 | `Utils.cs:2667`；字符串用 `patchlib_string_create` |
+| 调方法/传结构体 | `patchlib_method_invoke_args(method, obj, result, *mut Handle)` 支持按值结构体（Vector2/Color/Matrix 的指针入参） | `src/weapon.rs:73`，用法见 `src/weapon.rs:571` |
+| 输入 | `Main.mouseX/mouseY`、`Main.mouseLeft`、`Main.mouseInterface` 字段可读 | 需要新增字段解析 |
+| 设置持久化 | 已有 `private_dir`，写 JSON 即可 | `sdk` 的 `private_dir()` |
+
+对比：LuaLoader 已经有完整的 `mod.on_gui()` 即时模式窗口（可拖动/收起、text/button/checkbox/slider/input_text、标题与图标、IME 虚拟键盘），见其 `doc/gui.md`（111 行）。这是真实功能差距，不是错觉。
+
+### 10.2 分层设计与工作量
+
+| 阶段 | 内容 | 规模 | 风险 |
+| --- | --- | --- | --- |
+| **P1 浮层** | 一个 hook 点 + `rect()` / `text()` / `button()` 命中测试 + 设置读写 | SDK 2-3 个函数、加载器约 400 行、示例 1 个；真机调 3-5 天 | 低 |
+| **P2 窗口** | 拖动、折叠、slider、checkbox、滚动、多面板、z 序 | +3-5 天 | 中（坐标/缩放） |
+| **P3 文本输入** | Android 软键盘（IME） | 需要 JNI 桥，加载器目前没有；1-2 周 | 高 |
+| **P4 材质包开关** | 运行时切材质包 | 先确认 TEFKernel 是否支持材质包；热切换要重载 `TextureAssets` | 高，可能只能"下次进世界生效" |
+
+P3 的替代：自绘小键盘（数字/枚举/预设值），够用于"设个数值、选个模式"，把"改名字"这类需求推后。
+
+### 10.3 必须处理的坑
+
+| 坑 | 处理 |
+| --- | --- |
+| 点击穿透 | 命中自己的控件时置 `Main.mouseInterface`（或对应 block 字段），否则点按钮会同时挥武器 |
+| 坐标缩放 | UI 走 `UIScaleMatrix`，鼠标是屏幕坐标；移动端还有 zoom，需要一次换算并真机校准 |
+| GC 压力 | 每帧 `DrawString` 都要托管字符串 → 生成垃圾；文本必须缓存句柄，只在内容变化时重建 |
+| 崩溃敏感 | UI hook 出错直接崩游戏（比战斗 hook 更敏感）；所有 `invoke` 前判空、失败只记日志并跳过本帧 |
+| 遮挡顺序 | 选错 hook 点会被背包/常驻 UI 盖住；`DrawInterface_38_*` 系列是已验证的可用点 |
+
+### 10.4 API 草案（mod 侧）
+
+```rust
+// init
+ctx.set_overlay(OverlayOptions { width: 360, height: 220, draggable: true })?;
+
+// 每帧（只会在这块 UI 可见时调用）
+fn draw(ui: &mut Ui, state: &mut State) {
+    ui.text("我的模组设置");
+    ui.separator();
+    state.speed = ui.slider("速度", state.speed, 1.0, 10.0);
+    state.enabled = ui.checkbox("启用", state.enabled);
+    if ui.button("重置") { *state = State::default(); }
+}
+```
+
+加载器负责：进入 UI 绘制时机、裁剪、鼠标/触摸命中、拖动与折叠、把点击写回；mod 只写布局。这层做好后，"控制 mod 开关"就是读 `mods` 目录 + 写一个启用列表，材质包开关同理（受 P4 限制）。
+
+### 10.5 建议顺序
+
+先做 P1（配置浮层），它能直接兑现"在游戏里调设置"这个诉求，也是最能和 LuaLoader 拉平的一项；材质包开关最后做，先确认内核能力再排期。
+
