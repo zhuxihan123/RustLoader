@@ -1,4 +1,4 @@
-# 排障
+﻿# 排障
 
 真机上一个 mod 行为不对时，最贵的错误不是改错代码，是**在错的假设上改代码**。
 这份文档是一套固定流程：先用日志确认"哪一版、哪个对象、走了哪条路径"，再动手。
@@ -68,7 +68,7 @@ python -X utf8 tools/mod_diagnose.py combat.log \
 0.1.76 起，加载器在每个进程的第一次 `load_mod` 往日志写一行：
 
 ```
-[INFO] rustloader 0.1.76 (ABI 24) starting
+[INFO] rustloader 0.1.84 (ABI 25) starting
 ```
 
 `combat_trace.py` 自动从**最后一个**启动标记开始读。日志里没有这一行时，它只给警告，
@@ -76,7 +76,7 @@ python -X utf8 tools/mod_diagnose.py combat.log \
 
 ## 判断要写成能证伪的形式
 
-改代码前先把这一段写下来（写在 issue、提交信息或 handoff 里都行）：
+改代码前先把这一段写下来（写在 issue 或提交信息里）：
 
 ```
 观察到的事实：0.1.74 落地后弹幕消失，但 Flail on_kill 没有输出。

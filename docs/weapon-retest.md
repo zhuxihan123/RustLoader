@@ -10,9 +10,9 @@
 ## 0. 取日志
 
 ```powershell
-$adb = "D:/opencode/platform-tools/adb.exe"
+$adb = "adb"                       # 多设备时再加 -s <序列号>
 $pkg = "zhuxihan123.rustloader.test.api-combat"
-& $adb -P 5038 -s 5af8ff1d shell "cat '/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/logs/$pkg/rustloader.log'" > combat.log
+& $adb shell "cat '/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/logs/$pkg/rustloader.log'" > combat.log
 ```
 
 看时间线（自动从最后一个启动标记切段）：

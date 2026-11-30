@@ -1,4 +1,4 @@
-# 真机测试
+﻿# 真机测试
 
 所有结论以 Android arm64 真机为准。宿主上的 `cargo test` 只能验证纯逻辑
 （Windows 缺 `dlltool.exe`，链接测试会失败）。
@@ -31,16 +31,16 @@ python tools/triage_log.py --strict <...>   # 有 panic/loader 错误时退出�
 ## 连接
 
 ```powershell
-$adb = 'D:/opencode/platform-tools/adb.exe'
-& $adb -P 5038 devices -l
+$adb = 'adb'   # adb 在 PATH 里就用这个；否则换成它的绝对路径
+& $adb devices -l
 ```
 
-以上次使用的端口 **5038** 和序列号 **5af8ff1d** 为起点；换机后以
-`devices -l` 显示的已授权设备为准。Windows ADB 若报无法打开临时目录里的
-`adb.log`，先把本次命令的 `TEMP`/`TMP` 指到可写目录：
+多设备时用 `-s <序列号>` 指定 `devices -l` 里显示为 device 的那一台。
+Windows ADB 若报无法打开临时目录里的 `adb.log`，先把本次命令的 `TEMP`/`TMP`
+指到仓库内的可写目录：
 
 ```powershell
-$env:TEMP = 'D:\opencode\RustLoader\artifacts\adb-temp'
+$env:TEMP = (Join-Path $PWD 'artifacts/adb-temp')
 $env:TMP  = $env:TEMP
 ```
 
@@ -49,10 +49,11 @@ $env:TMP  = $env:TEMP
 统一推到 `/storage/emulated/0/Download/自制loader/`，并在手机上核对哈希：
 
 ```powershell
-$device = '5af8ff1d'
-& $adb -P 5038 -s $device push .\dist\RustLoader-0.1.67-android-arm64.zip /storage/emulated/0/Download/自制loader/
-Get-FileHash .\dist\RustLoader-0.1.67-android-arm64.zip -Algorithm SHA256
-& $adb -P 5038 -s $device shell "sha256sum '/storage/emulated/0/Download/自制loader/RustLoader-0.1.67-android-arm64.zip'"
+$device = '<serial>'          # adb devices 里的那一列
+$zip = 'dist/RustLoader-<version>-android-arm64.zip'
+& $adb -s $device push $zip /storage/emulated/0/Download/自制loader/
+Get-FileHash $zip -Algorithm SHA256
+& $adb -s $device shell "sha256sum '/storage/emulated/0/Download/自制loader/$(Split-Path -Leaf $zip)'"
 ```
 
 ## 日志
@@ -66,10 +67,10 @@ Get-FileHash .\dist\RustLoader-0.1.67-android-arm64.zip -Algorithm SHA256
 抓取：
 
 ```powershell
-$device = '5af8ff1d'
+$device = '<serial>'
 $base = '/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/logs'
-& $adb -P 5038 -s $device shell "cat '$base/zhuxihan123.rustloader.test.api-combat/rustloader.log'"
-& $adb -P 5038 -s $device logcat -d -t 12000
+& $adb -s $device shell "cat '$base/zhuxihan123.rustloader.test.api-combat/rustloader.log'"
+& $adb -s $device logcat -d -t 12000
 ```
 
 同时看 TEF 的启动/加载日志，确认实际加载的是哪个 Loader 和模组版本。

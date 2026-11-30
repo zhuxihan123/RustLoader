@@ -184,7 +184,7 @@ pub(crate) unsafe extern "C" fn set_attack(
     }
     if init().is_none()
         || (spec.on_input.is_some()
-            && (matches!(weapon::patchlib_method_invoke_args, None)
+            && (weapon::patchlib_method_invoke_args.is_none()
                 || install_hook(2, c"ItemCheck", 0, after_item_check).is_none()))
     {
         return ERROR;
@@ -262,7 +262,7 @@ pub(crate) unsafe extern "C" fn set_armor_set(
         }
     }
     if init().is_none()
-        || matches!(crate::npc::patchlib_array_at, None)
+        || crate::npc::patchlib_array_at.is_none()
         || install_hook(1, c"UpdateArmorSets", 1, after_armor_sets).is_none()
     {
         return ERROR;

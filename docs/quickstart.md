@@ -148,7 +148,7 @@ pwsh -File .\tools\build-android.ps1 `
 1. 先装 TEFKernel，再装 `RustLoader-android-arm64.zip`，最后装你的 mod 包。
 2. 启动游戏，日志在：
    `/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/logs/<pkgId>/rustloader.log`
-3. 看到 `hello from my-mod` 和 `capabilities: ABI 24 (33/33 features)` 就成功了。
+3. 看到 `hello from my-mod` 和 `capabilities: ABI 25 (33/33 features)` 就成功了。
 
 ## 5. 常见失败
 

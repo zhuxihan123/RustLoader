@@ -1370,10 +1370,10 @@ pub(crate) unsafe extern "C" fn set_icon(
         return INVALID;
     }
     if HUD.get().is_none_or(|hud| hud.textures == 0)
-        || matches!(patchlib_array_set, None)
-        || matches!(weapon::terraria_texture2d_create, None)
-        || matches!(weapon::terraria_texture2d_get_class, None)
-        || matches!(weapon::terraria_asset_create, None)
+        || patchlib_array_set.is_none()
+        || weapon::terraria_texture2d_create.is_none()
+        || weapon::terraria_texture2d_get_class.is_none()
+        || weapon::terraria_asset_create.is_none()
     {
         return ERROR;
     }

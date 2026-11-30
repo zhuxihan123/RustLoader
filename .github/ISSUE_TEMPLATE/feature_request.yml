@@ -1,0 +1,49 @@
+name: 能力/功能请求
+description: 想要一个新的注册能力、回调、字段，或工具改进
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        加能力的成本主要在**链路**上：内核导出 → ABI → SDK → 文档 → 示例 → 测试，
+        任何一环缺失，作者就会踩坑。所以请先回答下面几个问题，比"想要 X"有用得多。
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 你想做出什么（玩家视角）
+      description: 不要先描述 API，先描述"玩家会看到什么"
+      placeholder: "我想做一个会召唤小弟的 Boss，小弟被打死后 Boss 进入狂暴阶段"
+    validations:
+      required: true
+
+  - type: textarea
+    id: blocked
+    attributes:
+      label: 现在卡在哪
+      description: 报错原文、缺哪个回调、或者你只能靠 hack 绕过去的地方
+    validations:
+      required: true
+
+  - type: dropdown
+    id: layer
+    attributes:
+      label: 你觉得该在哪一层解决
+      options:
+        - 声明式（mod.toml，只填数据）
+        - 类型化 API（Context::register_* / set_*）
+        - 原始层（ctx.kernel() 已经能做，只是没封装）
+        - 内核本身缺导出（TEFKernel 侧）
+        - 工具链（newmod / check / triage）
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: willing
+    attributes:
+      label: 你能参与吗
+      options:
+        - label: 我可以提供一个能复现的最小示例
+        - label: 我可以帮着写文档/示例
+        - label: 我可以真机验证

@@ -4,29 +4,93 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  check:
+  rust:
+    name: rust (fmt / clippy / check / sdk tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: fmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: check
+        run: cargo check --workspace --all-targets
+
+      - name: sdk tests
+        run: cargo test -p rustloader-sdk --lib
+
+  docs-and-tools:
+    name: docs / capabilities / tool tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: fmt
-        run: cargo fmt --all --check
-
-      - name: check
-        run: cargo check --workspace --all-targets
-
       - name: capabilities are up to date
         run: python tools/gen_capabilities.py --check
+
+      - name: versions are consistent
+        run: python tools/check_versions.py
+
+      - name: every mod manifest declares enough ABI
+        run: python tools/check_abi.py
+
+      - name: relative links resolve
+        run: python tools/check_links.py
+
+      - name: tool self-tests
+        run: |
+          for test in tools/test_*.py; do
+            echo "== $test"
+            python "$test"
+          done
+
+  windows-scripts:
+    name: windows (PowerShell parses)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $failed = 0
+          Get-ChildItem -Path tools -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              Write-Host "::error file=$($_.FullName)::$($errors[0].Message)"
+              $failed = 1
+            }
+          }
+          exit $failed
 
       - name: versions are consistent
         run: python tools/check_versions.py

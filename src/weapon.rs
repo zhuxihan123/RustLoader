@@ -495,12 +495,12 @@ pub(super) unsafe fn texture_sheet(width: c_int, height: c_int, pixels: &[u8]) -
         return tex;
     }
     let ty = terraria_texture2d_get_class.unwrap()();
-    let asset = if ty.is_null() {
+
+    if ty.is_null() {
         ptr::null_mut()
     } else {
         terraria_asset_create.unwrap()(ty, tex)
-    };
-    asset
+    }
 }
 
 unsafe extern "C" fn item_texture(raw: *mut Item) -> Handle {
@@ -647,7 +647,7 @@ extern "C" fn language(_: c_int) -> *const c_char {
 pub(super) fn pixels(input: &[u8], size: usize) -> Vec<u8> {
     let mut output = Vec::with_capacity(input.len());
     for row in input.chunks_exact(size * 4).rev() {
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0 {
             let alpha = u16::from(p[3]);
             output.extend([
                 ((u16::from(p[0]) * alpha + 127) / 255) as u8,

@@ -31,7 +31,7 @@ get_multiplayer_info, init_ml, cleanup_ml, get_info }`，由内核回调。
 
 1. 内核把 `Manifest { path, mod_id, private_dir, logs_dir }` 交给 `load_mod`。
 2. 加载器读取 `rustmod.json`（`lib_name/version/version_code/api_version/multiplayer_safe`），
-   校验 `api_version ∈ 2..=24`、版本号非空、`lib_name` 只含 `[A-Za-z0-9_-]`。
+   校验 `api_version ∈ 2..=ABI_VERSION`（当前 25）、版本号非空、`lib_name` 只含 `[A-Za-z0-9_-]`。
 3. 解析库路径：`<private_dir>/lib/lib<lib_name>.<os>.<arch>.so`，
    找不到再退回 `lib<lib_name>.<os>.so`。
 4. 读入 `.so` 字节，Android 上走 `memdl`：
@@ -61,7 +61,7 @@ pub struct RawContextV6 { pub base: RawContextV5, pub set_town_arrival: ... }
   前面用 `self.require(Feature::X)?` 保证宿主真的有这一层。
 
 > 旧 SDK 编译的 mod 自带旧 `from_raw`，所以 `api_version` 仍然可以声明 2 或 3；
-> 用当前 SDK 编译的 mod 应声明 24。
+> 用当前 SDK 编译的 mod 应声明 25。
 
 ## 4. 注册与回滚
 
@@ -130,4 +130,4 @@ pub struct RawContextV6 { pub base: RawContextV5, pub set_town_arrival: ... }
 - 没有 benchmark harness，性能结论只能靠实测帧时间。
 - 没有离线模拟器，`cargo test` 只能在宿主做纯逻辑测试，游戏行为必须真机验证。
 
-这些都在 `接力棒.md` 的后续任务里。
+这些都在 `ROADMAP.md` 的后续任务里。

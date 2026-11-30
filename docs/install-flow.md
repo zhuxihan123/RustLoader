@@ -35,7 +35,7 @@ python tools\device-test.ps1 -ModId <pkgId>
 成功的日志应该包含：
 
 ```
-[INFO] capabilities: ABI 24 (33/33 features)
+[INFO] capabilities: ABI 25 (33/33 features)
 [INFO] mod initialized: <你的 mod_id>
 ```
 

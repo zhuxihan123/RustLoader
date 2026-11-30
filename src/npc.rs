@@ -1432,7 +1432,7 @@ pub(super) unsafe extern "C" fn register_extended(
     let npc_type = field(npc, c"type".as_ptr());
     let housing_category = field(npc, c"housingCategory".as_ptr());
     let (bestiary_dictionary, town_search, town_names) = if options.town {
-        if !matches!(patchlib_dictionary_set_value, Some(_)) {
+        if !patchlib_dictionary_set_value.is_some() {
             return fail("missing NPC bestiary dictionary API");
         }
         let samples = ty(c"Terraria.ID".as_ptr(), c"ContentSamples".as_ptr());
@@ -1536,43 +1536,37 @@ pub(super) unsafe extern "C" fn register_extended(
         for (name, unavailable) in [
             (
                 stringify!(patchlib_type_get_inner_type),
-                matches!(patchlib_type_get_inner_type, None),
+                patchlib_type_get_inner_type.is_none(),
             ),
-            (
-                stringify!(patchlib_array_at),
-                matches!(patchlib_array_at, None),
-            ),
-            (
-                stringify!(patchlib_array_set),
-                matches!(patchlib_array_set, None),
-            ),
+            (stringify!(patchlib_array_at), patchlib_array_at.is_none()),
+            (stringify!(patchlib_array_set), patchlib_array_set.is_none()),
             (
                 stringify!(patchlib_array_length),
-                matches!(patchlib_array_length, None),
+                patchlib_array_length.is_none(),
             ),
             (
                 stringify!(patchlib_array_create),
-                matches!(patchlib_array_create, None),
+                patchlib_array_create.is_none(),
             ),
             (
                 stringify!(terraria_asset_get_generic_class),
-                matches!(terraria_asset_get_generic_class, None),
+                terraria_asset_get_generic_class.is_none(),
             ),
             (
                 stringify!(patchlib_field_get_value),
-                matches!(patchlib_field_get_value, None),
+                patchlib_field_get_value.is_none(),
             ),
             (
                 stringify!(patchlib_field_set_value),
-                matches!(patchlib_field_set_value, None),
+                patchlib_field_set_value.is_none(),
             ),
             (
                 stringify!(patchlib_object_root),
-                matches!(patchlib_object_root, None),
+                patchlib_object_root.is_none(),
             ),
             (
                 stringify!(patchlib_object_unroot),
-                matches!(patchlib_object_unroot, None),
+                patchlib_object_unroot.is_none(),
             ),
         ] {
             if unavailable {
@@ -1617,7 +1611,7 @@ pub(super) unsafe extern "C" fn register_extended(
         if assets.is_null() || order.is_null() {
             return Err("missing town NPC portrait array fields");
         }
-        if let Err(message) = install_town_hooks(
+        install_town_hooks(
             npc,
             housing_menu,
             main,
@@ -1625,9 +1619,7 @@ pub(super) unsafe extern "C" fn register_extended(
             quick_action,
             virtual_input,
             map,
-        ) {
-            return Err(message);
-        }
+        )?;
         let texture_type = weapon::terraria_texture2d_get_class.unwrap()();
         let order_type = ty(c"System".as_ptr(), c"Int32".as_ptr());
         if texture_type.is_null() || order_type.is_null() {

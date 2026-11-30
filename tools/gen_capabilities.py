@@ -202,7 +202,7 @@ def render_md(data: dict) -> str:
         "",
         f"Current SDK ABI: **{data['abi_version']}**.",
         "",
-        "Every loader below ABI 24 still works: gated methods return",
+        "Loaders compiled against an older ABI still work: gated methods return",
         "`ModError::Unsupported { required_abi, current_abi }` instead of calling",
         "a function pointer the host does not provide. Gate with",
         "`ctx.supports(Feature::..)` when a fallback exists, or `ctx.require` when",

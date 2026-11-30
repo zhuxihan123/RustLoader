@@ -77,7 +77,7 @@ CI 会用 `--check` 验证没有过期。
 - `docs/quickstart.md`：只在"最小 mod 结构"变化时改；
 - `docs/errors.md`：新增错误码或失败路径时补一行；
 - `README.md`：只在项目定位/上手路径变化时改；
-- `接力棒.md`：真机验证状态、版本号、待办。
+- `ROADMAP.md`：接下来做什么；`docs/status.json`：各项完成状态与真机验证注记。
 
 ## 7. 本地检查
 
@@ -100,7 +100,7 @@ python tools/gen_capabilities.py --check
 | `sdk:` | `sdk/` 的 API/错误/文档 |
 | `loader:` | `src/` 的注册表、ABI 组装、生命周期 |
 | `example:` | `examples/` 下的示例 |
-| `docs:` | `docs/`、README、接力棒 |
+| `docs:` | `docs/`、README、ROADMAP |
 | `tools:` | 构建/打包/生成脚本 |
 
 一个提交只做一件事，提交信息用祈使句，例如

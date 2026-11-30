@@ -1,4 +1,7 @@
 //! TEFKernel modloader ABI v1.
+// 加载器用 `static mut` 保存内核函数指针表和注册表，Rust 2024 的 static_mut_refs 因此报警。
+// 这些都是单线程启动期写入、之后只读的表；改成 interior mutability 是大工程，暂时允许，见 ROADMAP 的债务项。
+#![allow(static_mut_refs)]
 #[cfg(not(target_os = "android"))]
 use libloading::Library;
 use rustloader_sdk::{
@@ -677,7 +680,7 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
             }
         }
         if !mods.contains_key(owner) {
-            let module = open_mod(manifest, id).map_err(|code| {
+            let module = open_mod(manifest, id).inspect_err(|&code| {
                 if let Ok(directory) = path_text(manifest.private_dir) {
                     if let Ok(logs) = CString::new(
                         Path::new(&directory)
@@ -690,7 +693,6 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
                         write_log(logs.as_ptr(), 2, message.as_ptr(), message.len());
                     }
                 }
-                code
             })?;
             mods.insert(id.to_bytes().to_vec(), Box::new(module));
             if !DEV_SCANNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -846,9 +848,9 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
-        pkg_id: b"zhuxihan123.rustloader\0".as_ptr().cast(),
+        pkg_id: c"zhuxihan123.rustloader".as_ptr(),
         version_code: 84,
-        version: b"0.1.84\0".as_ptr().cast(),
+        version: c"0.1.84".as_ptr(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

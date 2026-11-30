@@ -24,7 +24,6 @@
 
 - `src/`：加载器内部实现。写 mod 用不到；改了要重新真机验证。
 - `dist/`、`target/`、`artifacts/`：构建产物和真机日志，体积大且会过期。
-- `D:\opencode\handoff\`：模型之间的留言，不是项目文档。
 
 ## 硬规则（写 mod 时）
 
@@ -45,13 +44,13 @@
 | 新建一个能编译的 mod | `python tools/newmod.py examples/my-mod --id example.my_mod` |
 | 只写数据 | 上面加 `--declarative`，然后 `python tools/modc.py build examples/my-mod` |
 | 类型检查 | `cargo check -p my-mod`（全仓库：`cargo check --workspace --all-targets`） |
-| 打 Android 包 | `python tools/build-android.ps1`（`-Ndk` 可省略，脚本自己找） |
-| 真机测一个包 | `python tools/device-test.ps1 -ModId <pkgId>` |
+| 打 Android 包 | `pwsh -File ./tools/build-android.ps1`（`-Ndk` 可省略，脚本自己找） |
+| 真机测一个包 | `pwsh -File ./tools/device-test.ps1 -ModId <pkgId>` |
 | 只看日志结论 | `python tools/triage_log.py --strict <rustloader.log>` |
 | 真机行为不对，查为什么 | `python tools/mod_diagnose.py <log> --match <关键词> --source .`，流程见 [docs/troubleshooting.md](docs/troubleshooting.md) |
 | 看一次战斗的状态转移 | `python tools/combat_trace.py <rustloader.log> --focus flail` |
 | 看还差什么才能发布 | `python tools/status.py` |
-| 提交前 | `python tools/check_versions.py` + `python tools/gen_capabilities.py --check` |
+| 提交前 | `pwsh -File ./tools/check.ps1`（含格式、类型检查、能力表、版本、清单 ABI、文档链接） |
 
 ## 报错 → 动作
 

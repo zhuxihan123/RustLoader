@@ -1,0 +1,77 @@
+name: Bug 报告
+description: 编译报错、加载失败、真机行为不对
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        报之前先看一眼仓库里的 `docs/troubleshooting.md`：
+        **先定版本和复现窗口，再改代码**。贴日志前请删掉设备路径里的个人信息。
+
+  - type: input
+    id: loader-version
+    attributes:
+      label: 加载器版本
+      description: 日志里 `rustloader <版本> (ABI <N>) starting` 这一行
+      placeholder: "rustloader 0.1.84 (ABI 25) starting"
+    validations:
+      required: true
+
+  - type: input
+    id: mod-manifest
+    attributes:
+      label: 模组清单
+      description: `rustmod.json` 的 `id` / `lib_name` / `api_version`，以及 `Info.json` 的版本
+      placeholder: "id=example.my_mod, lib_name=my_mod, api_version=25, Info 0.1.0/1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出问题的阶段
+      options:
+        - 编译（cargo check / build）
+        - 打包（build-android / modc）
+        - 装载（TEF 导入、init 失败、回滚）
+        - 运行（物品、弹幕、NPC、事件、音效）
+        - 工具（newmod / check / triage）
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 越具体越好：在哪个界面、按了什么、第几次出现
+      placeholder: |
+        1. 用 1 个木材合成测试短剑
+        2. 对史莱姆按住攻击 2 秒
+        3. 剑的判定明显比原版短
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志片段
+      description: |
+        三样里能给多少给多少：模组日志（`.../mods/<loader>/logs/<mod-id>/rustloader.log`）、
+        加载器自己的日志、`logcat` 片段。**只要本次复现那一段**，不要把跨版本累积的整份贴上来。
+      render: text
+
+  - type: checkboxes
+    id: sanity
+    attributes:
+      label: 确认
+      options:
+        - label: 我用的是最新版本，且日志里有本次启动的版本行
+        - label: 我已经删掉日志里的个人信息（设备序列号、个人目录）

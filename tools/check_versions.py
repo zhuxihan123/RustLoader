@@ -37,10 +37,10 @@ def loader_info() -> tuple[int | None, str | None]:
     """内核 loader_info 返回的版本：TEF 和第三方工具看到的是这两个值。"""
     text = read(ROOT / "src/lib.rs")
     code = re.search(r"version_code:\s*(\d+),", text)
-    version = re.search(r'version:\s*b"([^"\\]+)\\0"', text)
+    version = re.search(r'version:\s*(?:b"([^"\\]+)\\0"|c"([^"]+)")', text)
     return (
         int(code.group(1)) if code else None,
-        version.group(1) if version else None,
+        (version.group(1) or version.group(2)) if version else None,
     )
 
 
@@ -72,7 +72,7 @@ def main() -> int:
         )
 
     readme = read(ROOT / "README.md")
-    match = re.search(r"\|\s*Loader 版本\s*\|\s*([0-9.]+)\s*\|", readme)
+    match = re.search(r"\|\s*Loader 版本\s*\|\s*\**([0-9][0-9.]*)", readme)
     if match:
         check_pair("loader version (README vs Cargo.toml)", match.group(1), cargo_version(ROOT / "Cargo.toml"))
     else:

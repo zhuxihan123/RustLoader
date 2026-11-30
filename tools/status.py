@@ -95,7 +95,7 @@ def main() -> int:
         line(MISS, "LICENSE 不存在或不是 MIT")
         problems.append("LICENSE")
 
-    for name in ("README.md", "接力棒.md"):
+    for name in ("README.md", "ROADMAP.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"):
         if (ROOT / name).exists():
             line(DONE, f"{name} 存在")
         else:
@@ -124,7 +124,7 @@ def main() -> int:
         line(DONE, f"{len(docs)} 份核心文档都在")
 
     broken: list[str] = []
-    for md in [ROOT / "README.md", ROOT / "接力棒.md", *sorted((ROOT / "docs").glob("*.md"))]:
+    for md in [ROOT / "README.md", ROOT / "ROADMAP.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", ROOT / "CODE_OF_CONDUCT.md", *sorted((ROOT / "docs").glob("*.md"))]:
         if not md.exists():
             continue
         for target in re.findall(r"\]\(([^)\s]+?)\)", read(md)):

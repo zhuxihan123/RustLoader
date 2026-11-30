@@ -10,8 +10,8 @@ param(
     [string]$Serial = "",
     [string]$Package = "com.and.games505.Terraria",
     [string]$ModId = "",
-    [string]$Adb = "D:\opencode\platform-tools\adb.exe",
-    [int]$Port = 5038,
+    [string]$Adb = "adb",
+    [int]$Port = 0,
     [int]$WaitSeconds = 45,
     [switch]$NoLaunch
 )
@@ -22,6 +22,9 @@ $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 $repo = Split-Path -Parent $PSScriptRoot
+
+# -P 只在显式指定端口时传：USB 直连不需要，无线调试才用
+$portArgs = if ($Port -gt 0) { @("-P", "$Port") } else { @() }
 $work = Join-Path $repo "artifacts"
 $adbTemp = Join-Path $work "adb-temp"
 New-Item -ItemType Directory -Force -Path $adbTemp | Out-Null
@@ -33,19 +36,21 @@ function Fail([string]$message, [int]$code) {
     exit $code
 }
 
-if (-not (Test-Path $Adb)) { Fail "找不到 adb: $Adb" 2 }
+if (-not (Get-Command $Adb -ErrorAction SilentlyContinue) -and -not (Test-Path $Adb)) {
+    Fail "找不到 adb: $Adb（装 platform-tools 并加进 PATH，或用 -Adb 指路径）" 2
+}
 
-& $Adb -P $Port start-server 2>&1 | Out-Null
+& $Adb @portArgs start-server 2>&1 | Out-Null
 
-$deviceLines = @(& $Adb -P $Port devices 2>$null | Select-String -Pattern "`tdevice$")
+$deviceLines = @(& $Adb @portArgs devices 2>$null | Select-String -Pattern "`tdevice$")
 if (-not $Serial) {
     if ($deviceLines.Count -eq 0) {
-        Fail "没有已授权的设备。先插线/开无线调试，运行: & '$Adb' -P $Port devices -l" 1
+        Fail "没有已授权的设备。先插线/开无线调试，运行: & '$Adb' devices -l" 1
     }
     $Serial = ($deviceLines[0].Line -split "`t")[0]
 }
 
-$model = ((& $Adb -P $Port -s $Serial shell getprop ro.product.model) -join "").Trim()
+$model = ((& $Adb @portArgs -s $Serial shell getprop ro.product.model) -join "").Trim()
 Write-Host "设备: $Serial ($model)" -ForegroundColor Cyan
 
 # PowerShell 5.1 会把原生命令写到 stderr 的行当成 ErrorRecord，
@@ -55,10 +60,10 @@ function Run-Adb {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    try { & $Adb -P $Port -s $Serial @Arguments 2>&1 } finally { $ErrorActionPreference = $previous }
+    try { & $Adb @portArgs -s $Serial @Arguments 2>&1 } finally { $ErrorActionPreference = $previous }
 }
 
-$installed = & $Adb -P $Port -s $Serial shell pm list packages $Package 2>$null
+$installed = & $Adb @portArgs -s $Serial shell pm list packages $Package 2>$null
 if (-not ($installed -match [regex]::Escape($Package))) {
     Fail "设备上没有安装 $Package；先装游戏和目标 Loader 包。" 1
 }
@@ -70,7 +75,7 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $modLog = "/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/zhuxihan123.rustloader/logs/$ModId/rustloader.log"
 
 Write-Host "[1/4] 清空 logcat$(if ($ModId) { ' 和模组日志' })..." -ForegroundColor Cyan
-& $Adb -P $Port -s $Serial logcat -c 2>&1 | Out-Null
+& $Adb @portArgs -s $Serial logcat -c 2>&1 | Out-Null
 if ($ModId) {
     Run-Adb shell "rm -f '$modLog'" | Out-Null
 }
@@ -129,7 +134,8 @@ if ($triageCode -eq 0) {
 } else {
     Write-Host "结果: 红 — 有 panic 或 loader 错误，看上面的文件:行" -ForegroundColor Red
     $shot = Join-Path $dir "screenshot.png"
-    Start-Process -FilePath $Adb -ArgumentList @("-P", "$Port", "-s", $Serial, "exec-out", "screencap", "-p") -RedirectStandardOutput $shot -NoNewWindow -Wait
+    $shotArgs = $portArgs + @("-s", $Serial, "exec-out", "screencap", "-p")
+    Start-Process -FilePath $Adb -ArgumentList $shotArgs -RedirectStandardOutput $shot -NoNewWindow -Wait
     Write-Host "      失败截图: $shot" -ForegroundColor Yellow
 }
 Write-Host "原始日志: $dir" -ForegroundColor Cyan

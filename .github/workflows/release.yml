@@ -1,0 +1,44 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    name: draft release notes from CHANGELOG
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: versions are consistent
+        run: python tools/check_versions.py
+
+      - name: extract CHANGELOG section
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python tools/changelog_section.py "$version" --out "${RUNNER_TEMP}/notes.md"
+          cat "${RUNNER_TEMP}/notes.md"
+
+      - name: create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --title "RustLoader $version" \
+            --notes-file "${RUNNER_TEMP}/notes.md"
+
+      - name: remind about artifacts
+        run: |
+          echo "::notice::草稿已建。产物需要在本机构建：pwsh -File ./tools/release.ps1，再把 dist/ 里的加载器包与 SHA256SUMS.txt 附到 Release 上。"

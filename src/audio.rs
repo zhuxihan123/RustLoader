@@ -56,21 +56,21 @@ pub(super) unsafe extern "C" fn configure(
             } else {
                 480_000
             }
-        || count % channels as usize != 0
+        || !count.is_multiple_of(channels as usize)
     {
         return INVALID;
     }
-    if matches!(terraria_audio_manager_play_at, None)
-        || matches!(weapon::patchlib_method_invoke_args, None)
+    if terraria_audio_manager_play_at.is_none()
+        || weapon::patchlib_method_invoke_args.is_none()
         || volume_getter().is_none()
         || (cue == 0 && install_hit().is_none())
     {
         return ERROR;
     }
     if cue == 8
-        && (matches!(terraria_audio_manager_stop, None)
-            || matches!(terraria_audio_manager_set_volume, None)
-            || matches!(terraria_audio_manager_is_playing, None))
+        && (terraria_audio_manager_stop.is_none()
+            || terraria_audio_manager_set_volume.is_none()
+            || terraria_audio_manager_is_playing.is_none())
     {
         return ERROR;
     }

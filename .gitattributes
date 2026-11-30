@@ -1,0 +1,22 @@
+# 默认：文本按 LF 入库，检出时按平台自动转换
+* text=auto eol=lf
+
+# Windows 脚本必须 CRLF，否则部分 PowerShell 版本对行尾敏感
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制/产物：不做行尾转换，diff 一律按二进制
+*.zip binary
+*.so binary
+*.dll binary
+*.tefpkg binary
+*.png binary
+*.rgba binary
+*.ico binary
+
+# 生成物：让 GitHub 折叠 diff
+docs/capabilities.json linguist-generated=true
+docs/capabilities.md linguist-generated=true
+Cargo.lock linguist-generated=true

@@ -4,6 +4,24 @@
 `python tools/check_versions.py` 校验。破坏性变更遵循 `docs/compatibility.md`
 的冻结规则：ABI 只追加、SDK 只加不删。
 
+## 未发布
+
+### 仓库（不影响加载器行为）
+
+- 补齐开源发布需要的东西：`ROADMAP.md`、`CONTRIBUTING.md`、`SECURITY.md`、
+  `CODE_OF_CONDUCT.md`、`.gitattributes`、`.editorconfig`，以及 GitHub 的
+  issue/PR 模板。
+- CI 扩成三组：Rust（fmt / clippy `-D warnings` / check / SDK 单测）、
+  文档与工具（能力表、版本一致性、清单 ABI、链接、全部 `tools/test_*.py`）、
+  PowerShell 脚本解析。tag `v*` 时 `release.yml` 会用 CHANGELOG 对应小节建草稿 Release。
+- 新增 `tools/release.ps1`（一条命令：门禁 → 构建 → 产物 + SHA256 + 发布说明）、
+  `tools/check_links.py`、`tools/changelog_section.py`，以及 `docs/releasing.md`。
+- clippy 清零：修掉 170+ 条 lint；`static_mut_refs` 作为已登记债务在 `src/lib.rs`
+  显式 allow，并写进 `ROADMAP.md`。
+- 文档去本地化：不再写死 adb 路径、端口和机器序列号；`tools/device-test.ps1`、
+  `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
+- 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
+
 ## 0.1.84（第一个测试版，2026-11-30）
 
 本版是把 0.1.71–0.1.83 的全部改动合并后的第一个可分发测试版：链球/回旋镖行为、

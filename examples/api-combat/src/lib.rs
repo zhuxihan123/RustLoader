@@ -184,7 +184,7 @@ fn register(
     recipe_count: i32,
 ) -> InitResult {
     let mut rgba = [0; 16 * 16 * 4];
-    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i % 16) as i32, (i / 16) as i32);
         if (x - 8).abs() + (y - 8).abs() <= 7 {
             pixel.copy_from_slice(&[color[0], color[1], color[2], 255]);

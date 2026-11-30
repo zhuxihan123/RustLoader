@@ -4,10 +4,13 @@ chcp 65001 >nul
 cd /d "%~dp0.."
 
 set "PY="
-where py >nul 2>nul
-if not errorlevel 1 (
-    py -3 -c "import sys" >nul 2>nul
-    if not errorlevel 1 set "PY=py -3"
+if defined RUSTLOADER_PYTHON set "PY=%RUSTLOADER_PYTHON%"
+if not defined PY (
+    where py >nul 2>nul
+    if not errorlevel 1 (
+        py -3 -c "import sys" >nul 2>nul
+        if not errorlevel 1 set "PY=py -3"
+    )
 )
 if not defined PY (
     where python >nul 2>nul
@@ -17,9 +20,8 @@ if not defined PY (
     )
 )
 if not defined PY (
-    for /d %%D in ("%USERPROFILE%\.dsh\dsh-runtimes\*") do (
-        if exist "%%D\dependencies\python\python.exe" set "PY=%%D\dependencies\python\python.exe"
-    )
+    where python3 >nul 2>nul
+    if not errorlevel 1 set "PY=python3"
 )
 if not defined PY (
     echo.

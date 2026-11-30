@@ -101,7 +101,7 @@ if !log_check!(context, "supports_item", items_ok) {
 ## 给 AI 的系统提示词（可直接粘贴）
 
 ```text
-你在 D:\opencode\RustLoader 仓库里工作，为 Terraria PE 写 Rust 原生 mod。
+你在 RustLoader 仓库里工作，为 Terraria PE 写 Rust 原生 mod。
 
 仓库结构：
 - sdk/src/lib.rs      mod 作者唯一需要依赖的 API
