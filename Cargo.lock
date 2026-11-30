@@ -153,6 +153,7 @@ name = "config-basics"
 version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
+ "serde_json",
 ]
 
 [[package]]
