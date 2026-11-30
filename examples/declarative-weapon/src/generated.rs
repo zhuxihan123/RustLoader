@@ -12,7 +12,12 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         width: 16,
         height: 16,
         rgba: include_bytes!("../assets/generated/example_demo_crystal_bow.rgba"),
-        options: rustloader_sdk::ItemOptions { max_stack: 1, value: 5000, use_ticks: 18, ..Default::default() },
+        options: rustloader_sdk::ItemOptions {
+            max_stack: 1,
+            value: 5000,
+            use_ticks: 18,
+            ..Default::default()
+        },
         on_use: None,
     })?;
     // item example_demo/crystal_dust
@@ -23,13 +28,18 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         width: 16,
         height: 16,
         rgba: include_bytes!("../assets/generated/example_demo_crystal_dust.rgba"),
-        options: rustloader_sdk::ItemOptions { max_stack: 999, value: 50, ..Default::default() },
+        options: rustloader_sdk::ItemOptions {
+            max_stack: 999,
+            value: 50,
+            ..Default::default()
+        },
         on_use: None,
     })?;
     // projectile example_demo/crystal_shard
     ctx.register_projectile(
         c"example_demo/crystal_shard",
-        8, 8,
+        8,
+        8,
         include_bytes!("../assets/generated/example_demo_crystal_shard.rgba"),
         rustloader_sdk::ProjectileOptions {
             behavior: rustloader_sdk::ProjectileBehavior::Custom,
@@ -59,8 +69,11 @@ pub fn register(ctx: &Context<'_>) -> ModResult<()> {
         c"example_demo/crystal_bow",
         1,
         &[
-        rustloader_sdk::ItemIngredient::Vanilla { item: 9, count: 10 },
-        rustloader_sdk::ItemIngredient::Custom { name: c"example_demo/crystal_dust", count: 2 },
+            rustloader_sdk::ItemIngredient::Vanilla { item: 9, count: 10 },
+            rustloader_sdk::ItemIngredient::Custom {
+                name: c"example_demo/crystal_dust",
+                count: 2,
+            },
         ],
         Some(18),
     )?;

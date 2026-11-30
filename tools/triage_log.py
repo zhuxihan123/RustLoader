@@ -26,9 +26,10 @@ from pathlib import Path
 MAX_SHOWN = 8
 TRUNCATE = 180
 
-ORDER = ["panic", "error", "capability", "abi", "register", "warn", "info"]
+ORDER = ["panic", "selftest", "error", "capability", "abi", "register", "warn", "info"]
 TITLES = {
     "panic": "崩溃 / panic",
+    "selftest": "自测失败（SELFTEST FAIL）",
     "error": "错误（loader 或内核）",
     "capability": "能力 / ABI 闸门",
     "abi": "清单 / 加载",
@@ -36,7 +37,16 @@ TITLES = {
     "warn": "警告",
     "info": "关键信息",
 }
-SEVERITY = {"panic": 3, "error": 2, "capability": 1, "abi": 1, "register": 1, "warn": 1, "info": 0}
+SEVERITY = {
+    "panic": 3,
+    "selftest": 3,
+    "error": 2,
+    "capability": 1,
+    "abi": 1,
+    "register": 1,
+    "warn": 1,
+    "info": 0,
+}
 
 RULES = [
     (
@@ -72,6 +82,7 @@ RULES = [
 ]
 
 RUSTLOADER_LINE = re.compile(r"\[(INFO|WARN|ERROR)\]")
+SELFTEST_RE = re.compile(r"SELFTEST\s+case=(\S+)\s+status=(PASS|FAIL)", re.IGNORECASE)
 
 
 @dataclass
@@ -89,6 +100,8 @@ class Report:
     lines: int = 0
     findings: list[Finding] = field(default_factory=list)
     system_signals: list[Finding] = field(default_factory=list)
+    selftest_passed: int = 0
+    selftest_failed: int = 0
 
     def add(self, finding: Finding) -> None:
         self.findings.append(finding)
@@ -98,9 +111,11 @@ class Report:
 
     @property
     def loader_errors(self) -> int:
-        """panic 全算；error 只算 loader/设备日志，TEF 内核自身的错误单列。"""
-        return self.count("panic") + sum(
-            1 for item in self.findings if item.category == "error" and item.origin != "kernel"
+        """panic、SELFTEST 失败全算；error 只算 loader/设备日志，TEF 内核自身的错误单列。"""
+        return (
+            self.count("panic")
+            + self.selftest_failed
+            + sum(1 for item in self.findings if item.category == "error" and item.origin != "kernel")
         )
 
 
@@ -148,6 +163,14 @@ def scan(path: Path, report: Report, show_all: bool) -> None:
         if not stripped:
             continue
         low = stripped.lower()
+        match = SELFTEST_RE.search(stripped)
+        if match:
+            if match.group(2).upper() == "PASS":
+                report.selftest_passed += 1
+            else:
+                report.selftest_failed += 1
+                report.add(Finding("selftest", str(path), index, stripped, origin=kind))
+            continue
         if "fatal signal" in low and not in_scope(stripped, kind):
             if len(report.system_signals) < MAX_SHOWN * (4 if show_all else 1):
                 report.system_signals.append(
@@ -189,8 +212,11 @@ def print_report(report: Report, show_all: bool) -> None:
         "\ntriage: "
         + " ".join(f"{name}={report.count(name)}" for name in ORDER)
         + f" system_signals={len(report.system_signals)}"
+        + f" selftest_passed={report.selftest_passed} selftest_failed={report.selftest_failed}"
     )
-    if report.loader_errors:
+    if report.selftest_failed:
+        print("结论：SELFTEST 有用例失败，先修 FAIL 的 case；它们是 mod 自己打印的断言，比画面现象更早暴露问题。")
+    elif report.loader_errors:
         print("结论：有 panic 或 loader 错误，先修这一类；看上面的文件:行，对照 docs/errors.md。")
     elif report.count("capability"):
         print("结论：能力/ABI 闸门相关，确认内核版本与 rustmod.json 的 api_version。")
@@ -219,6 +245,7 @@ def main(argv: list[str]) -> int:
             "TRIAGE "
             + " ".join(f"{name}={report.count(name)}" for name in ORDER)
             + f" system_signals={len(report.system_signals)}"
+            + f" selftest_passed={report.selftest_passed} selftest_failed={report.selftest_failed}"
         )
     else:
         print_report(report, args.all)

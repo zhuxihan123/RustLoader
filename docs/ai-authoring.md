@@ -46,6 +46,23 @@
     python tools/gen_capabilities.py --check
     ```
 
+## 自测电池（让 mod 自己证明）
+
+在 `init` 里用 `log_check!` 做关键断言，一次真机测试就能覆盖多条：
+
+```rust
+use rustloader_sdk::{log_check, Context, Feature};
+
+let items_ok = context.supports(Feature::Item);
+if !log_check!(context, "supports_item", items_ok) {
+    return Err("kernel is too old for items".into());
+}
+```
+
+- 日志行固定为 `SELFTEST case=<名字> status=PASS|FAIL`，末尾打 `SELFTEST SUMMARY passed=N failed=M`。
+- 断言失败就 `return Err(..)`，别继续注册（加载器会回滚）。
+- 现成样例：`examples/api-selftest`；日志分诊见 [device-testing.md](device-testing.md)。
+
 ## 开放度：三层 API
 
 加载器不限制 mod 类型，但 API 分层，AI 默认只用前两层。

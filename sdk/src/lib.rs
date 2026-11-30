@@ -1765,6 +1765,30 @@ impl<'a> Context<'a> {
 
 pub type InitResult = Result<(), Box<dyn std::error::Error>>;
 
+/// Log one self-test result and return whether it passed.
+///
+/// Prints `SELFTEST case=<name> status=PASS|FAIL`, which `tools/triage_log.py`
+/// counts; a `FAIL` makes `--strict` exit non-zero, so the same marker works
+/// both for humans reading `rustloader.log` and for the one-click device test.
+///
+/// ```ignore
+/// let _ = log_check!(ctx, "register_item", ctx.register_item(spec).is_ok());
+/// ```
+#[macro_export]
+macro_rules! log_check {
+    ($ctx:expr, $name:expr, $cond:expr) => {{
+        let passed: bool = $cond;
+        let status = if passed { "PASS" } else { "FAIL" };
+        let level = if passed {
+            $crate::Level::Info
+        } else {
+            $crate::Level::Error
+        };
+        $ctx.log(level, &format!("SELFTEST case={} status={}", $name, status));
+        passed
+    }};
+}
+
 /// Export initialization and cleanup entry points for a native mod.
 #[macro_export]
 macro_rules! export_mod {

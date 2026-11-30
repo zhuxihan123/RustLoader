@@ -101,6 +101,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "api-selftest"
+version = "0.1.0"
+dependencies = [
+ "rustloader-sdk",
+]
+
+[[package]]
 name = "api-town"
 version = "0.1.0"
 dependencies = [

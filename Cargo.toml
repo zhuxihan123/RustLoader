@@ -37,4 +37,5 @@ members = [
     "examples/api-item",
     "examples/api-combat",
     "examples/declarative-weapon",
+    "examples/api-selftest",
 ]

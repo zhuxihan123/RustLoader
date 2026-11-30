@@ -24,7 +24,10 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 def main() -> int:
     result = run("--summary-only", str(FIXTURE))
-    expected = "TRIAGE panic=0 error=1 capability=2 abi=0 register=0 warn=0 info=2 system_signals=0"
+    expected = (
+        "TRIAGE panic=0 selftest=0 error=1 capability=2 abi=0 register=0 warn=0 info=2 "
+        "system_signals=0 selftest_passed=0 selftest_failed=0"
+    )
     assert result.stdout.strip() == expected, f"夹具计数不符：{result.stdout!r}"
 
     strict = run("--strict", "--summary-only", str(FIXTURE))
@@ -36,7 +39,17 @@ def main() -> int:
         green = run("--strict", "--summary-only", str(clean))
         assert green.returncode == 0, f"干净日志 --strict 应返回 0，实际 {green.returncode}"
 
-    print("test_triage: 3/3 通过")
+        failing = Path(temp) / "selftest-rustloader.log"
+        failing.write_text(
+            "[INFO] SELFTEST case=register_item status=PASS\n"
+            "[ERROR] SELFTEST case=bind_projectile status=FAIL\n",
+            encoding="utf-8",
+        )
+        red = run("--strict", "--summary-only", str(failing))
+        assert red.returncode == 1, f"SELFTEST FAIL 时 --strict 应返回 1，实际 {red.returncode}"
+        assert "selftest_passed=1 selftest_failed=1" in red.stdout, red.stdout
+
+    print("test_triage: 4/4 通过")
     return 0
 
 

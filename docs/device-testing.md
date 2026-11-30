@@ -74,6 +74,22 @@ $base = '/storage/emulated/0/Android/data/eternal.future.tefmanager/files/mods/z
 同一份日志会累积旧报错，**只看最新复测段**。需要用户用 LogFox 导出时，
 先说清要的是 LogFox、TEF 日志还是 `logcat`。
 
+## 自测电池（SELFTEST）
+
+模组可以自己跑断言，把结果写进 `rustloader.log`，这样一次真机测试能顶多次手工点：
+
+```rust
+use rustloader_sdk::{log_check, Context};
+
+if log_check!(context, "supports_item", context.supports(Feature::Item)) { /* ... */ }
+```
+
+- 日志格式：`SELFTEST case=<名字> status=PASS|FAIL`，最后一行 `SELFTEST SUMMARY passed=N failed=M`。
+- 任意 FAIL 时 `init` 应返回 `Err`，加载器会回滚本次注册。
+- `tools/triage_log.py --strict` 把 FAIL 判红，`--summary-only` 末尾会带 `selftest_passed` / `selftest_failed`。
+- 现成样例：`examples/api-selftest`（六个 case，覆盖能力协商、物品、弹幕、绑定、配方）。
+- 真机跑法：安装该示例 → 启动游戏 → `python tools/device-test.ps1 -ModId zhuxihan123.rustloader.test.selftest`。
+
 ## 一次测试卡要记录的东西
 
 | 字段 | 说明 |

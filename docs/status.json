@@ -40,8 +40,8 @@
     {
       "id": "selftest",
       "title": "自测电池：mod 自己跑用例并打印 PASS/FAIL",
-      "status": "todo",
-      "note": "没有它，每次改动都要人装包、进游戏、复现、读日志。做出来后只需看最后几行。"
+      "status": "doing",
+      "note": "SDK 已有 log_check!，triage 已认 SELFTEST，样例 examples/api-selftest 六个 case 编译通过；待真机跑一次确认后转 done。"
     },
     {
       "id": "device-test-tool",
