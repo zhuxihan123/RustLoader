@@ -8,6 +8,7 @@ pub(super) mod npc_attack;
 pub(super) mod npc_chain;
 #[path = "npc_laser.rs"]
 pub(super) mod npc_laser;
+#[cfg(feature = "probe")]
 #[path = "probe.rs"]
 pub(super) mod probe;
 #[path = "town_arrival.rs"]

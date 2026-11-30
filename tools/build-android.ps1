@@ -3,6 +3,7 @@
     [string]$KernelLib,
     [string]$OutputDir,
     [switch]$RecipeDemo,
+    [switch]$Probe,
     [ValidateRange(21, 99)][int]$Api = 24
 )
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,7 @@ try {
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $linker
     $buildArgs = @('build', '--locked', '--workspace', '--target', 'aarch64-linux-android', '--release')
     if ($RecipeDemo) { $buildArgs += @('--features', 'hello/recipe-demo') }
+    if ($Probe) { $buildArgs += @('--features', 'rustloader/probe') }
     cargo @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed' }
     $packArgs = @{}

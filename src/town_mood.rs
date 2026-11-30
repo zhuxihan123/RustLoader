@@ -2,7 +2,8 @@ use super::*;
 use rustloader_sdk::RawTownPreference;
 
 #[no_mangle]
-static mut patchlib_list_get_array: Option<unsafe extern "C" fn(Handle) -> Handle> = None;
+pub(super) static mut patchlib_list_get_array: Option<unsafe extern "C" fn(Handle) -> Handle> =
+    None;
 #[no_mangle]
 pub(super) static mut patchlib_string_cstr: Option<unsafe extern "C" fn(Handle) -> *mut c_char> =
     None;

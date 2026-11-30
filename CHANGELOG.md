@@ -22,6 +22,14 @@
   `tools/push-mod.ps1` 默认用 PATH 上的 `adb`，`-Adb`/`-Port` 都可覆盖。
 - 删除内部交接文件 `接力棒.md`，其公开部分改写进 `ROADMAP.md`。
 
+## 0.1.89（实验构建，2026-12-01）
+
+- 探针拆成编译期特性：默认发布包不带 `probe.rs`，只有
+  `powershell -File tools/build-android.ps1 -Probe` 才编进去，避免实验入口混进正式包。
+- 探针新增一次只读资产仓库扫描：`Main.Assets` → `AssetRepository._sources`，
+  只记录源个数与对象指针，任何一步取不到就停，不按偏移猜。
+- 为只读扫描把 `patchlib_list_get_array` 提到 `pub(super)` 复用，没有新增内核符号。
+
 ## 0.1.86（2026-12-01）
 
 - 城镇 NPC 建立实例时补登记图鉴标识，覆盖自然生成等路径。

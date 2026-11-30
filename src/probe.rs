@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -92,8 +92,94 @@ extern "C" fn on_cursor_update(
     false
 }
 
+static ASSETS_DONE: AtomicBool = AtomicBool::new(false);
+
+/// One-shot, read-only look at the live asset repository (round three).
+///
+/// Contract: `handoff/declarative/38-deepseek-experiment-design.md` §2 step 1.
+/// Nothing is written back; if any lookup fails we log and stop instead of
+/// guessing offsets (39 号评审第 2 条).
+unsafe fn scan_assets_once() {
+    if ASSETS_DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let (Some(get_type), Some(get_field), Some(get_value)) = (
+        weapon::patchlib_type_get_type,
+        weapon::patchlib_type_get_field,
+        patchlib_field_get_value,
+    ) else {
+        emit("assets_unavailable", 0);
+        return;
+    };
+    let main = get_type(c"Terraria".as_ptr(), c"Main".as_ptr());
+    if main.is_null() {
+        emit("assets_no_main", 0);
+        return;
+    }
+    let assets_field = get_field(main, c"Assets".as_ptr());
+    if assets_field.is_null() {
+        emit("assets_no_assets_field", 0);
+        return;
+    }
+    let mut repo: Handle = ptr::null_mut();
+    get_value(
+        assets_field,
+        ptr::null_mut(),
+        ptr::from_mut(&mut repo).cast(),
+    );
+    emit("assets_repo", repo as usize);
+    if repo.is_null() {
+        return;
+    }
+    let repo_type = get_type(c"ReLogic.Content".as_ptr(), c"AssetRepository".as_ptr());
+    emit("assets_repo_type", repo_type as usize);
+    if repo_type.is_null() {
+        return;
+    }
+    let sources_field = get_field(repo_type, c"_sources".as_ptr());
+    emit("assets_sources_field", sources_field as usize);
+    if sources_field.is_null() {
+        return;
+    }
+    let mut sources: Handle = ptr::null_mut();
+    get_value(sources_field, repo, ptr::from_mut(&mut sources).cast());
+    emit("assets_sources", sources as usize);
+    if sources.is_null() {
+        return;
+    }
+    // `_sources` is declared IEnumerable<IContentSource>; the observed runtime
+    // shape is assumed to be List<T>, so this may come back empty. That is a
+    // finding, not an error (39 号评审: do not assume List).
+    let Some(list_array) = super::town_mood::patchlib_list_get_array else {
+        emit("assets_no_list_api", 0);
+        return;
+    };
+    let array = list_array(sources);
+    emit("assets_array", array as usize);
+    if array.is_null() {
+        emit("assets_not_a_list", 0);
+        return;
+    }
+    let (Some(len), Some(at)) = (patchlib_array_length, patchlib_array_at) else {
+        emit("assets_no_array_api", 0);
+        return;
+    };
+    let count = len(array);
+    emit(&format!("assets_count_{count}"), 0);
+    for index in 0..count.min(16) {
+        let mut source: Handle = ptr::null_mut();
+        let ok = at(array, index, ptr::from_mut(&mut source).cast());
+        emit(
+            &format!("assets_source_{index}"),
+            if ok { source as usize } else { 0 },
+        );
+    }
+}
+
 extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, _: Handle) -> bool {
     // Runs every frame; only interesting while the options window is visible.
+    // The first frame also kicks off the one-shot asset-repository scan.
+    unsafe { scan_assets_once() };
     if unsafe { window_state() } == 1 {
         emit("ingame11_open", object as usize);
     }
