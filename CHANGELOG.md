@@ -38,6 +38,17 @@
   （那会让游戏内部崩）。
 
 ### 修复
+- **0.1.80 上下文里的 ABI 版本填错了**：`RawContext.abi_version` 之前填的是 mod 在
+  `rustmod.json` 里声明的 `api_version`（照老模板写 `4` 的包会看到「host provides
+  ABI 4」，于是 `require()` 把所有 4 之后的能力都拒了）。现在填加载器自己的
+  `ABI_VERSION`（25）。这个 bug 是回滚探针暴露的：探针注册第一个物品就被拒，
+  根本没走到"注册后再失败"。
+- **0.1.80 回滚按 owner 数残余**：`rollback()` 注销完不再只看内核返回值，还会数
+  注册表里该 owner 剩下的物品/弹幕/配方（含未提交事务），日志写
+  `rollback: <id> left items=N projectiles=N recipes=N`，全 0 才是 INFO，否则
+  ERROR 并附 `refused=...`。`api-rollback-check` 的日志也改成只声明它实际证明的
+  事（失败后加载器仍可用），不再声称能证明前一个 owner 已清空——跨 owner 注册
+  同名物品本来就是允许的。
 - **0.1.79 收口隔离区的三个边角**：①内核不经 `load_mod` 直接再次调用 `init_mod`
   时，`cleanup_pending` 的模块只重试注销，不再重复 `init`/`cleanup`；
   ②`dev-scan` 清单里同一个 ID 写多行只处理一次，隔离区里还有该 ID 时两条入口

@@ -1628,6 +1628,15 @@ unsafe fn beam_hits(
     }
 }
 
+/// 该 owner 名下还剩多少弹幕条目（回滚后应为 0）。
+pub(crate) fn count(owner: &CStr) -> usize {
+    registry()
+        .lock()
+        .unwrap()
+        .get(owner.to_bytes())
+        .map_or(0, |entries| entries.len())
+}
+
 pub(super) fn remove(owner: &CStr) -> bool {
     let Some(mut entries) = registry().lock().unwrap().remove(owner.to_bytes()) else {
         return true;

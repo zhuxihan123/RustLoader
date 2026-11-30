@@ -369,6 +369,15 @@ pub(super) fn localize(values: &mut serde_json::Map<String, serde_json::Value>) 
     }
 }
 
+/// 该 owner 名下还剩多少物品条目（回滚后应为 0）。
+pub(super) fn count(owner: &CStr) -> usize {
+    items()
+        .lock()
+        .unwrap()
+        .get(owner.to_bytes())
+        .map_or(0, |entries| entries.len())
+}
+
 pub(super) fn remove(owner: &CStr) -> bool {
     combat::remove(owner);
     let Some(mut entries) = items().lock().unwrap().remove(owner.to_bytes()) else {

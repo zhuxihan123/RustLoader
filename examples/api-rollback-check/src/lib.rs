@@ -1,13 +1,23 @@
 //! 回滚验证包：必须排在 `api-failure` 之后加载（dev-scan 清单里一行接一行）。
 //!
-//! `api-failure` 会注册 `failure_probe` 物品、`failure_shard` 弹幕和一条配方后
-//! 故意失败。如果加载器的回滚真的把它们注销了，本包就能用同样的名字重新注册；
-//! 如果回滚漏了物品或弹幕，注册会报 `invalid or duplicate item name`，
-//! 本包也会失败并在日志里写 `ROLLBACK CHECK FAILED`。
+//! 注意这个包**不能**证明前一个包的条目被注销了：`api-failure` 注册在它自己的
+//! owner 名下，本包是另一个 owner，两个 owner 各自可以注册同名物品。本包成功
+//! 只说明「前一个包失败后，后续包仍能正常初始化」，也就是失败没有把加载器
+//! 带坏。
+//!
+//! 真正回答"前一个 owner 清干净了没有"的是加载器在回滚后写的那一行
+//! （`src/lib.rs` 的 `rollback()`）：
+//!
+//! ```text
+//! [INFO] rollback: zhuxihan123.rustloader.test.rollback left items=0 projectiles=0 recipes=0
+//! ```
+//!
+//! 三个计数都是 0 才表示物品、弹幕、配方都撤掉了；任何一项非 0，日志会是
+//! `[ERROR]`，并且带 `refused=...` 说明内核拒绝了哪一类注销。
 //!
 //! 真机判读：
-//! - `ROLLBACK CHECK: failure_probe + failure_shard were free` → 回滚干净；
-//! - `ROLLBACK CHECK FAILED: ...` → 上一次失败留下了残留（看括号里的错误）。
+//! - `ROLLBACK CHECK: fresh owner initialised` → 加载器仍可用（本包只能证明这条）；
+//! - `ROLLBACK CHECK FAILED: ...` → 上一次失败把加载器带坏了。
 
 use rustloader_sdk::{
     export_mod, Context, InitResult, ItemOptions, ItemSpec, Level, ProjectileOptions,
@@ -17,9 +27,9 @@ fn init(context: &Context<'_>) -> InitResult {
     let rgba = [90u8, 255, 120, 255].repeat(4);
     let item = context
         .register_item(ItemSpec {
-            name: c"failure_probe",
+            name: c"rollback_check_probe",
             display: c"Rollback Check Probe",
-            tooltip: Some(c"回滚验证：前一个包失败后这个名字应该已经空出来。"),
+            tooltip: Some(c"回滚验证：只证明失败之后加载器还能加载新包。"),
             width: 2,
             height: 2,
             rgba: &rgba,
@@ -28,13 +38,19 @@ fn init(context: &Context<'_>) -> InitResult {
         })
         .map_err(|error| error.to_string());
     let projectile = context
-        .register_projectile(c"failure_shard", 2, 2, &rgba, ProjectileOptions::default())
+        .register_projectile(
+            c"rollback_check_shard",
+            2,
+            2,
+            &rgba,
+            ProjectileOptions::default(),
+        )
         .map_err(|error| error.to_string());
     match (item, projectile) {
         (Ok(()), Ok(())) => {
             context.log(
                 Level::Info,
-                "ROLLBACK CHECK: failure_probe + failure_shard were free; previous init was unregistered",
+                "ROLLBACK CHECK: fresh owner initialised; see the loader rollback line for the previous owner's counts",
             );
             Ok(())
         }

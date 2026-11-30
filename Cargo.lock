@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "api-rollback-check"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustloader-sdk",
 ]
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "rustloader"
-version = "0.1.79"
+version = "0.1.80"
 dependencies = [
  "libloading",
  "rustloader-sdk",

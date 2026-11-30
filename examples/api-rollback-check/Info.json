@@ -3,8 +3,8 @@
   "name": "Rust API Rollback Check",
   "author": "zhuxihan123",
   "description": "Loads after api-failure and proves its item and projectile were unregistered.",
-  "version": "0.1.0",
-  "versionCode": 1,
+  "version": "0.1.1",
+  "versionCode": 2,
   "dependence": [],
   "support": {
     "android": {

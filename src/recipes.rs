@@ -68,6 +68,28 @@ impl Drop for Pending {
     }
 }
 
+/// 该 owner 已提交的配方条数（回滚后应为 0）。
+pub(super) fn count(id: &CStr) -> usize {
+    STATE
+        .lock()
+        .unwrap()
+        .recipes
+        .iter()
+        .filter(|(owner, _)| owner == id.to_bytes())
+        .count()
+}
+
+/// 该 owner 尚在事务里、未提交的配方条数。
+pub(super) fn pending_count(id: &CStr) -> usize {
+    STATE
+        .lock()
+        .unwrap()
+        .pending
+        .as_ref()
+        .filter(|(owner, _)| owner == id.to_bytes())
+        .map_or(0, |(_, recipes)| recipes.len())
+}
+
 pub(super) fn remove(id: &CStr) {
     STATE
         .lock()

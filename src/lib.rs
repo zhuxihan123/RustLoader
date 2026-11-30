@@ -154,13 +154,30 @@ unsafe fn rollback(id: &CStr, logs: *const c_char) -> Vec<&'static str> {
     }
     audio::remove(id);
     npc::world_event::remove(id);
-    if !failed.is_empty() && !logs.is_null() {
+    // 内核侧注销返回值只说明"调用没报错"，所以这里再按 owner 数一遍
+    // 注册表里剩下的条目：全部为 0 才算这个 owner 真的清干净了。
+    // AI 作者排查"init 失败后游戏闪退"时看这一行。
+    if !logs.is_null() {
+        let items_left = items::count(id);
+        let projectiles_left = items::player_projectile::count(id);
+        let recipes_left = recipes::count(id) + recipes::pending_count(id);
+        let clean =
+            failed.is_empty() && items_left == 0 && projectiles_left == 0 && recipes_left == 0;
         let message = format!(
-            "rollback: kernel refused to unregister {} for {}",
-            failed.join("/"),
-            id.to_string_lossy()
+            "rollback: {} left items={items_left} projectiles={projectiles_left} recipes={recipes_left}{}",
+            id.to_string_lossy(),
+            if failed.is_empty() {
+                String::new()
+            } else {
+                format!(" refused={}", failed.join("/"))
+            }
         );
-        write_log(logs, 2, message.as_ptr(), message.len());
+        write_log(
+            logs,
+            if clean { 1 } else { 2 },
+            message.as_ptr(),
+            message.len(),
+        );
     }
     failed
 }
@@ -528,8 +545,8 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
                                                             base: RawContextV6 {
                                                                 base: RawContextV5 {
                                                                     base: RawContext {
-                                                                        abi_version: config
-                                                                            .api_version,
+                                                                        abi_version:
+                                                                            ABI_VERSION,
                                                                         mod_id: strings[0].as_ptr(),
                                                                         private_dir: strings[1]
                                                                             .as_ptr(),
@@ -802,8 +819,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: b"zhuxihan123.rustloader\0".as_ptr().cast(),
-        version_code: 79,
-        version: b"0.1.79\0".as_ptr().cast(),
+        version_code: 80,
+        version: b"0.1.80\0".as_ptr().cast(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

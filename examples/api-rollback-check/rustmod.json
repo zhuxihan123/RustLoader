@@ -1,7 +1,7 @@
 {
   "lib_name": "api_rollback_check",
-  "version": "0.1.0",
-  "version_code": 1,
-  "api_version": 4,
+  "version": "0.1.1",
+  "version_code": 2,
+  "api_version": 24,
   "multiplayer_safe": false
 }
