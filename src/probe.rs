@@ -487,8 +487,14 @@ fn config_rows(logs_dir: *const c_char) -> Vec<Row> {
     let Ok(logs) = (unsafe { CStr::from_ptr(logs_dir) }).to_str() else {
         return rows;
     };
-    let Some(root) = std::path::Path::new(logs).parent().and_then(|p| p.parent()) else {
+    let Some(base) = std::path::Path::new(logs).parent().and_then(|p| p.parent()) else {
         return rows;
+    };
+    let private = base.join("private");
+    let root = if private.is_dir() {
+        private.as_path()
+    } else {
+        base
     };
     let Ok(entries) = std::fs::read_dir(root) else {
         return rows;
