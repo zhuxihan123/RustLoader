@@ -621,7 +621,10 @@ extern "C" fn tile_contact(raw: *mut Projectile, instance: Handle, _: f32, _: f3
     unsafe {
         let game = GAME.get().unwrap();
         let behavior = (*raw.cast::<Registered>()).options.behavior;
-        if matches!(behavior, Behavior::Flail | Behavior::Boomerang) {
+        // 原版链球碰到方块时不会切换状态：只是被引擎挡住，继续待在当前状态
+        // （悬挂时落在地上就不动，飞行时停一下再由 10 帧计时器收回）。
+        // 这里以前把它切到回收态，落地瞬间就会因为离玩家太近而被回收逻辑杀掉。
+        if matches!(behavior, Behavior::Boomerang) {
             set(game.tile, instance, false);
             set(game.local_ai, instance, [0.0_f32, 2.0, 0.0]);
         }
@@ -862,18 +865,19 @@ unsafe fn update(entry: &Registered, instance: Handle) -> Option<()> {
                 };
             }
         } else if local_ai[1] == 4.0 {
+            // case 4：抽回，原版这里关掉方块碰撞，直接穿回玩家身上
             if dist <= 48.0 {
                 kill(game, instance);
                 return None;
             }
+            set(game.tile, instance, false);
             velocity = owner_pos.minus(pos).toward(48.0);
         } else if local_ai[1] >= 2.0 {
-            // case 2：朝玩家收回
+            // case 2：朝玩家收回（原版这里不改 tileCollide，保持默认的方块碰撞）
             if dist < 16.0 {
                 kill(game, instance);
                 return None;
             }
-            set(game.tile, instance, false);
             if held {
                 set(game.local_ai, instance, [0.0_f32, 6.0, 0.0]);
                 velocity = Vec2 {
