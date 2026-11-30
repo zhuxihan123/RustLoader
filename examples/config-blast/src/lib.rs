@@ -13,8 +13,8 @@ use rustloader_sdk::{
 };
 use std::ffi::CStr;
 
-const GUN: &CStr = c"ConfigBlastGun";
-const BOLT: &CStr = c"ConfigBlastShell";
+const GUN: &CStr = c"ConfigBlastBoomerang";
+const BOLT: &CStr = c"ConfigBlastBlade";
 
 struct Settings {
     power: i32,
@@ -76,23 +76,24 @@ fn init(context: &Context<'_>) -> InitResult {
         14,
         &shell_pixels(),
         ProjectileOptions {
-            behavior: ProjectileBehavior::Custom,
-            lifetime: 150,
+            // 只有 boomerang 行为支持一次多发（loader 在 set_burst 里校验）。
+            behavior: ProjectileBehavior::Boomerang,
+            lifetime: 220,
             penetrate: 1,
             tile_collide: true,
-            range: 460.0,
+            range: 340.0,
             ..Default::default()
         },
     )?;
     context.register_item(ItemSpec {
         name: GUN,
-        display: c"调试爆破枪",
-        tooltip: Some(c"一次发射 power 发弹幕；mode 改速度与散角"),
+        display: c"调试回旋镖",
+        tooltip: Some(c"一次甩出 power 把回旋镖；mode 改速度与散角"),
         width: 32,
         height: 32,
         rgba: &gun_pixels(),
         options: ItemOptions {
-            use_style: 5,
+            use_style: 1,
             use_ticks: 24,
             ..Default::default()
         },
@@ -101,7 +102,7 @@ fn init(context: &Context<'_>) -> InitResult {
     context.set_item_attack(
         GUN,
         ItemAttack {
-            class: AttackClass::Ranged,
+            class: AttackClass::Melee,
             damage: 14 + bonus,
             knockback: 1.5,
             shoot_speed: speed,

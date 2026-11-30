@@ -3,8 +3,8 @@
   "name": "Config Blast",
   "author": "zhuxihan123",
   "description": "New settings demo mod: power/mode drive a craftable blaster.",
-  "version": "0.1.1",
-  "versionCode": 1,
+  "version": "0.1.2",
+  "versionCode": 2,
   "dependence": [],
   "support": { "android": { "arm64": true } }
 }
