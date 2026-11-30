@@ -47,6 +47,10 @@ def main() -> int:
         cargo = (typed / "Cargo.toml").read_text(encoding="utf-8")
         check("typed: sdk path", "rustloader-sdk" in cargo)
         check("typed: pkg id", "example.my_mod" in (typed / "Info.json").read_text(encoding="utf-8"))
+        # lib_name 必须等于 crate 名，否则 .so 文件名对不上（真机 could not open）。
+        import json as _json
+        lib_name = _json.loads((typed / "rustmod.json").read_text(encoding="utf-8"))["lib_name"]
+        check("typed: lib_name == crate", lib_name == "my_mod")
 
         decl = base / "decl"
         result = run(str(decl), "--id", "example.decl_demo", "--declarative")

@@ -270,7 +270,10 @@ def main(argv: list[str]) -> int:
         return 1
 
     crate = re.sub(r"[^a-z0-9_]", "_", target.name.lower())
-    lib_name = args.id.replace(".", "_").replace("-", "_")
+    # lib_name 必须等于 crate（= lib target 名）：cargo 产出的 .so 是
+    # `lib<crate>.so`，而 rustmod.json 的 lib_name 决定加载器去找
+    # `lib<lib_name>.android.arm64.so`。二者不一致会导致真机 "could not open"。
+    lib_name = crate
     name = args.name or target.name
 
     if args.declarative:

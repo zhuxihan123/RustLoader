@@ -59,7 +59,7 @@
       "id": "toolchain",
       "title": "一键工具链：新建 mod 模板、打包不用手配 NDK",
       "status": "doing",
-      "note": "tools/newmod.py 一条命令生成可编译模板（含 --declarative）；build-android.ps1 的 -Ndk 可省略（查 ANDROID_NDK_HOME / SDK ndk 目录）。待有 NDK 的机器上端到端再验一次。"
+      "note": "tools/newmod.py 一条命令生成可编译模板（含 --declarative）；build-android.ps1 的 -Ndk 可省略（查 ANDROID_NDK_HOME / SDK ndk 目录）。已端到端自测：newmod --declarative → modc → cargo build（android）→ package-android，产出 zip 内 lib<lib_name>.android.arm64.so 正确；顺带修了 lib_name 与 crate 名不一致的 bug。"
     },
     {
       "id": "install-flow",
