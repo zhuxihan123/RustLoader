@@ -1,4 +1,4 @@
-use rustloader_sdk::{export_mod, Context, Ingredient, InitResult, Level, Recipe};
+use rustloader_sdk::{export_mod, Context, Ingredient, InitResult, Level, ModError, Recipe};
 
 fn init(context: &Context<'_>) -> InitResult {
     let ingredients = [Ingredient { item: 9, count: 2 }];
@@ -8,7 +8,7 @@ fn init(context: &Context<'_>) -> InitResult {
         ingredients: &ingredients,
         station: None,
     });
-    if invalid != Err("invalid recipe") {
+    if !matches!(&invalid, Err(ModError::Invalid { .. })) {
         return Err(format!("invalid recipe returned {invalid:?}").into());
     }
 

@@ -6,6 +6,10 @@ use std::{
 
 pub const ABI_VERSION: c_int = 24;
 
+mod error;
+
+pub use error::{Capabilities, Feature, ModError, ModResult};
+
 #[repr(C)]
 pub struct RawContext {
     pub abi_version: c_int,
@@ -957,16 +961,32 @@ pub enum Level {
 }
 
 impl<'a> Context<'a> {
+    /// Capabilities of the host loader this mod is running on.
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities::new(self.raw.abi_version)
+    }
+
+    /// Whether the host provides `feature`.
+    pub fn supports(&self, feature: Feature) -> bool {
+        self.raw.abi_version >= feature.required_abi()
+    }
+
+    /// Gate an operation on `feature`, returning [`ModError::Unsupported`]
+    /// with both ABI numbers when the host is too old.
+    pub fn require(&self, feature: Feature) -> ModResult<()> {
+        if self.supports(feature) {
+            Ok(())
+        } else {
+            Err(ModError::unsupported(feature, self.raw.abi_version))
+        }
+    }
+
     /// Register a slime NPC and a craftable item to summon it in single-player.
-    pub fn register_slime(&self, npc: SlimeNpc<'_>) -> Result<(), &'static str> {
+    pub fn register_slime(&self, npc: SlimeNpc<'_>) -> ModResult<()> {
         self.register_npc(npc, &NpcOptions::default())
     }
 
-    pub fn register_npc(
-        &self,
-        npc: SlimeNpc<'_>,
-        options: &NpcOptions,
-    ) -> Result<(), &'static str> {
+    pub fn register_npc(&self, npc: SlimeNpc<'_>, options: &NpcOptions) -> ModResult<()> {
         let spec = RawNpc {
             name: npc.name.as_ptr(),
             display: npc.display.as_ptr(),
@@ -979,56 +999,45 @@ impl<'a> Context<'a> {
             (self.raw.register_extended_npc)(self.raw.mod_id, self.raw.logs_dir, &spec, options)
         } {
             0 => Ok(()),
-            -2 => Err("invalid slime NPC"),
-            _ => Err("NPC registration failed; see the preceding log entry"),
+            -2 => Err(ModError::invalid("npc", "the kernel rejected the NPC spec")),
+            code => Err(ModError::rejected("register_npc", code)),
         }
     }
 
     /// Set the lines spoken by this mod's registered town NPC, in rotation.
-    pub fn set_town_dialogue(&self, lines: &[&CStr]) -> Result<(), &'static str> {
-        if self.raw.abi_version < 5 {
-            return Err("custom town dialogue requires RustLoader SDK ABI 5");
-        }
+    pub fn set_town_dialogue(&self, lines: &[&CStr]) -> ModResult<()> {
+        self.require(Feature::TownDialogue)?;
         let lines: Vec<_> = lines.iter().map(|line| line.as_ptr()).collect();
         let extension = unsafe { &*self.extended };
         match unsafe { (extension.set_town_dialogue)(self.raw.mod_id, lines.as_ptr(), lines.len()) }
         {
             0 => Ok(()),
-            _ => Err("could not set town dialogue for this mod's NPC"),
+            code => Err(ModError::rejected("set_town_dialogue", code)),
         }
     }
     /// Let the registered town NPC arrive during the single-player housing scan.
-    pub fn set_town_arrival(&self, condition: TownArrival) -> Result<(), &'static str> {
-        if self.raw.abi_version < 6 {
-            return Err("conditional town arrival requires RustLoader SDK ABI 6");
-        }
+    pub fn set_town_arrival(&self, condition: TownArrival) -> ModResult<()> {
+        self.require(Feature::TownArrival)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV6>() };
         match unsafe { (extension.set_town_arrival)(self.raw.mod_id, condition as c_int) } {
             0 => Ok(()),
-            _ => Err("could not enable conditional arrival for this town NPC"),
+            code => Err(ModError::rejected("set_town_arrival", code)),
         }
     }
     /// Set the registered town NPC's offers in the native coin shop.
-    pub fn set_town_shop(&self, offers: &[ShopOffer]) -> Result<(), &'static str> {
-        if self.raw.abi_version < 7 {
-            return Err("custom town shops require RustLoader SDK ABI 7");
-        }
+    pub fn set_town_shop(&self, offers: &[ShopOffer]) -> ModResult<()> {
+        self.require(Feature::TownShop)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV7>() };
         match unsafe { (extension.set_town_shop)(self.raw.mod_id, offers.as_ptr(), offers.len()) } {
             0 => Ok(()),
-            _ => Err("could not enable the registered town NPC's shop"),
+            code => Err(ModError::rejected("set_town_shop", code)),
         }
     }
 
     /// Set likes and dislikes for the town NPC registered by this mod.
     /// ModNpc takes the package ID of the mod that owns the other NPC.
-    pub fn set_town_preferences(
-        &self,
-        preferences: &[TownPreference<'_>],
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 8 {
-            return Err("town preferences require RustLoader SDK ABI 8");
-        }
+    pub fn set_town_preferences(&self, preferences: &[TownPreference<'_>]) -> ModResult<()> {
+        self.require(Feature::TownPreferences)?;
         let raw: Vec<_> = preferences
             .iter()
             .map(|preference| {
@@ -1051,14 +1060,12 @@ impl<'a> Context<'a> {
         match unsafe { (extension.set_town_preferences)(self.raw.mod_id, raw.as_ptr(), raw.len()) }
         {
             0 => Ok(()),
-            _ => Err("could not set town NPC preferences"),
+            code => Err(ModError::rejected("set_town_preferences", code)),
         }
     }
 
-    pub fn set_npc_attack(&self, attack: NpcAttack<'_>) -> Result<(), &'static str> {
-        if self.raw.abi_version < 9 {
-            return Err("custom NPC attacks require RustLoader SDK ABI 9");
-        }
+    pub fn set_npc_attack(&self, attack: NpcAttack<'_>) -> ModResult<()> {
+        self.require(Feature::NpcAttack)?;
         let raw = RawNpcAttack {
             pixels: attack.rgba.as_ptr(),
             damage: attack.damage,
@@ -1074,18 +1081,16 @@ impl<'a> Context<'a> {
         let extension = unsafe { &*self.extended.cast::<RawContextV9>() };
         match unsafe { (extension.set_npc_attack)(self.raw.mod_id, &raw) } {
             0 => Ok(()),
-            _ => Err("could not set the registered NPC's attack"),
+            code => Err(ModError::rejected("set_npc_attack", code)),
         }
     }
 
-    pub fn set_boss_dash(&self, dash: &BossDash) -> Result<(), &'static str> {
-        if self.raw.abi_version < 10 {
-            return Err("Boss dash requires RustLoader SDK ABI 10");
-        }
+    pub fn set_boss_dash(&self, dash: &BossDash) -> ModResult<()> {
+        self.require(Feature::BossDash)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV10>() };
         match unsafe { (extension.set_boss_dash)(self.raw.mod_id, dash) } {
             0 => Ok(()),
-            _ => Err("could not configure the registered Boss's dash"),
+            code => Err(ModError::rejected("set_boss_dash", code)),
         }
     }
 
@@ -1096,10 +1101,8 @@ impl<'a> Context<'a> {
         animation: Option<NpcAnimation<'_>>,
         companion: Option<(&CStr, c_int)>,
         summon_rule: Option<NpcSummonRule>,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 11 {
-            return Err("custom NPC actions require RustLoader SDK ABI 11");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::NpcAction)?;
         let (pixels, pixel_count, width, height, frames) =
             animation.map_or((std::ptr::null(), 0, 32, 32, 1), |animation| {
                 (
@@ -1126,15 +1129,13 @@ impl<'a> Context<'a> {
         let extension = unsafe { &*self.extended.cast::<RawContextV11>() };
         match unsafe { (extension.set_npc_action)(self.raw.mod_id, &raw) } {
             0 => Ok(()),
-            _ => Err("could not set the registered NPC's action callback"),
+            code => Err(ModError::rejected("set_npc_action", code)),
         }
     }
 
     /// Attach a chain of body NPCs to the Boss registered by this mod.
-    pub fn set_npc_chain(&self, chain: NpcChain<'_>) -> Result<(), &'static str> {
-        if self.raw.abi_version < 12 {
-            return Err("segmented NPCs require RustLoader SDK ABI 12");
-        }
+    pub fn set_npc_chain(&self, chain: NpcChain<'_>) -> ModResult<()> {
+        self.require(Feature::NpcChain)?;
         let raw = RawNpcChain {
             segment_mod: chain.segment_mod.as_ptr(),
             segments: chain.segments,
@@ -1144,29 +1145,21 @@ impl<'a> Context<'a> {
         let extension = unsafe { &*self.extended.cast::<RawContextV12>() };
         match unsafe { (extension.set_npc_chain)(self.raw.mod_id, &raw) } {
             0 => Ok(()),
-            _ => Err("could not configure the registered Boss's body segments"),
+            code => Err(ModError::rejected("set_npc_chain", code)),
         }
     }
 
-    pub fn set_boss_laser(&self, laser: &BossLaser) -> Result<(), &'static str> {
-        if self.raw.abi_version < 12 {
-            return Err("Boss lasers require RustLoader SDK ABI 12");
-        }
+    pub fn set_boss_laser(&self, laser: &BossLaser) -> ModResult<()> {
+        self.require(Feature::BossLaser)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV12>() };
         match unsafe { (extension.set_boss_laser)(self.raw.mod_id, laser) } {
             0 => Ok(()),
-            _ => Err("could not configure the registered Boss's laser"),
+            code => Err(ModError::rejected("set_boss_laser", code)),
         }
     }
 
-    pub fn set_beam_pattern(
-        &self,
-        lines: &[BeamLine],
-        cooldown_ticks: c_int,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 13 {
-            return Err("beam patterns require RustLoader SDK ABI 13");
-        }
+    pub fn set_beam_pattern(&self, lines: &[BeamLine], cooldown_ticks: c_int) -> ModResult<()> {
+        self.require(Feature::BeamPattern)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV13>() };
         match unsafe {
             (extension.set_beam_pattern)(
@@ -1177,28 +1170,25 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not configure NPC beam pattern"),
+            code => Err(ModError::rejected("set_beam_pattern", code)),
         }
     }
 
-    pub fn set_boss_parts(&self, parts: &[BossPart]) -> Result<(), &'static str> {
-        if self.raw.abi_version < 13 {
-            return Err("Boss parts require RustLoader SDK ABI 13");
-        }
+    pub fn set_boss_parts(&self, parts: &[BossPart]) -> ModResult<()> {
+        self.require(Feature::BossParts)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV13>() };
         match unsafe { (extension.set_boss_parts)(self.raw.mod_id, parts.as_ptr(), parts.len()) } {
             0 => Ok(()),
-            _ => Err("could not configure independently hurt Boss parts"),
+            code => Err(ModError::rejected("set_boss_parts", code)),
         }
     }
 
     /// Select how independently hurt encounter members contribute to the boss bar.
     /// Copies interleaved 48 kHz signed PCM. Use one or two channels.
-    pub fn set_sound(&self, cue: SoundCue, pcm: &[i16], channels: i32) -> Result<(), &'static str> {
-        if self.raw.abi_version < 15
-            || (cue as i32 == SoundCue::EventMusic as i32 && self.raw.abi_version < 18)
-        {
-            return Err("this sound cue requires a newer RustLoader SDK ABI");
+    pub fn set_sound(&self, cue: SoundCue, pcm: &[i16], channels: i32) -> ModResult<()> {
+        self.require(Feature::Sound)?;
+        if cue as i32 == SoundCue::EventMusic as i32 {
+            self.require(Feature::EventMusic)?;
         }
         let extension = unsafe { &*(std::ptr::from_ref(self.raw).cast::<RawContextV15>()) };
         match unsafe {
@@ -1211,30 +1201,26 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not configure custom sound"),
+            code => Err(ModError::rejected("set_sound", code)),
         }
     }
 
     /// Plays a configured cue. Pass (-1.0, -1.0) for a non-positional sound.
-    pub fn play_sound(&self, cue: SoundCue, x: f32, y: f32) -> Result<(), &'static str> {
-        if self.raw.abi_version < 15 {
-            return Err("custom sound requires RustLoader SDK ABI 15");
-        }
+    pub fn play_sound(&self, cue: SoundCue, x: f32, y: f32) -> ModResult<()> {
+        self.require(Feature::PlaySound)?;
         let extension = unsafe { &*(std::ptr::from_ref(self.raw).cast::<RawContextV15>()) };
         match unsafe { (extension.play_sound)(self.raw.mod_id, cue as i32, x, y) } {
             0 => Ok(()),
-            _ => Err("could not play custom sound"),
+            code => Err(ModError::rejected("play_sound", code)),
         }
     }
 
-    pub fn set_boss_health_bar(&self, mode: BossHealthBar) -> Result<(), &'static str> {
-        if self.raw.abi_version < 14 {
-            return Err("Boss health bars require RustLoader SDK ABI 14");
-        }
+    pub fn set_boss_health_bar(&self, mode: BossHealthBar) -> ModResult<()> {
+        self.require(Feature::BossHealthBar)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV14>() };
         match unsafe { (extension.set_boss_health_bar)(self.raw.mod_id, mode as c_int) } {
             0 => Ok(()),
-            _ => Err("could not configure the Boss health bar"),
+            code => Err(ModError::rejected("set_boss_health_bar", code)),
         }
     }
 
@@ -1247,10 +1233,8 @@ impl<'a> Context<'a> {
         rgba: &[u8; 32 * 32 * 4],
         kind: ToolKind,
         power: c_int,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 16 {
-            return Err("custom tools require RustLoader SDK ABI 16");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::Tool)?;
         let extension = unsafe { &*(std::ptr::from_ref(self.raw).cast::<RawContextV16>()) };
         let spec = RawTool {
             name: name.as_ptr(),
@@ -1261,89 +1245,68 @@ impl<'a> Context<'a> {
         };
         match unsafe { (extension.register_tool)(self.raw.mod_id, self.raw.logs_dir, &spec) } {
             0 => Ok(()),
-            _ => Err("custom tool registration failed"),
+            code => Err(ModError::rejected("register_tool", code)),
         }
     }
 
     /// Uses this mod's hostile non-boss NPC for each wave.
     /// Using its summon item starts the event instead of spawning one NPC.
-    pub fn register_event(&self, name: &CStr, options: EventOptions) -> Result<(), &'static str> {
-        if self.raw.abi_version < 17 {
-            return Err("world events require RustLoader SDK ABI 17");
-        }
+    pub fn register_event(&self, name: &CStr, options: EventOptions) -> ModResult<()> {
+        self.require(Feature::Event)?;
         let extension = unsafe { &*self.extended.cast::<RawContextV17>() };
         match unsafe { (extension.register_event)(self.raw.mod_id, name.as_ptr(), &options) } {
             0 => Ok(()),
-            _ => Err("could not register world event"),
+            code => Err(ModError::rejected("register_event", code)),
         }
     }
 
     /// Configure an event after registering it.
-    pub fn set_event_rules(&self, rules: EventRules) -> Result<(), &'static str> {
-        if self.raw.abi_version < 18 {
-            return Err("custom event rules require RustLoader SDK ABI 18");
-        }
+    pub fn set_event_rules(&self, rules: EventRules) -> ModResult<()> {
+        self.require(Feature::EventRules)?;
         let api = unsafe { &*self.extended.cast::<RawContextV18>() };
         match unsafe { (api.set_event_rules)(self.raw.mod_id, &rules) } {
             0 => Ok(()),
-            _ => Err("could not configure world event"),
+            code => Err(ModError::rejected("set_event_rules", code)),
         }
     }
 
     /// An optional extra ending condition for normal waves, or the ending
     /// condition for a survival event or an endless final score wave.
-    pub fn set_event_end(
-        &self,
-        mode: EventEndMode,
-        condition: EventEndCondition,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 19 {
-            return Err("custom event endings require RustLoader SDK ABI 19");
-        }
+    pub fn set_event_end(&self, mode: EventEndMode, condition: EventEndCondition) -> ModResult<()> {
+        self.require(Feature::EventEnd)?;
         let api = unsafe { &*self.extended.cast::<RawContextV19>() };
         match unsafe { (api.set_event_end)(self.raw.mod_id, mode as c_int, condition) } {
             0 => Ok(()),
-            _ => Err("could not configure event ending"),
+            code => Err(ModError::rejected("set_event_end", code)),
         }
     }
 
     /// Select a native sky effect for the duration of this custom event.
-    pub fn set_event_visuals(&self, visuals: EventVisuals) -> Result<(), &'static str> {
-        if self.raw.abi_version < 20 {
-            return Err("custom event visuals require RustLoader SDK ABI 20");
-        }
+    pub fn set_event_visuals(&self, visuals: EventVisuals) -> ModResult<()> {
+        self.require(Feature::EventVisuals)?;
         let api = unsafe { &*self.extended.cast::<RawContextV20>() };
         match unsafe { (api.set_event_visuals)(self.raw.mod_id, visuals as c_int) } {
             0 => Ok(()),
-            _ => Err("could not configure event visuals"),
+            code => Err(ModError::rejected("set_event_visuals", code)),
         }
     }
 
     /// Sets the left icon of the native event HUD. Supply tightly packed RGBA8 pixels.
     /// The texture may be up to 64 by 64 pixels; about 24 by 24 fits the native panel.
-    pub fn set_event_icon(
-        &self,
-        width: c_int,
-        height: c_int,
-        rgba: &[u8],
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 21 {
-            return Err("custom event icons require RustLoader SDK ABI 21");
-        }
+    pub fn set_event_icon(&self, width: c_int, height: c_int, rgba: &[u8]) -> ModResult<()> {
+        self.require(Feature::EventIcon)?;
         let api = unsafe { &*self.extended.cast::<RawContextV21>() };
         match unsafe {
             (api.set_event_icon)(self.raw.mod_id, width, height, rgba.as_ptr(), rgba.len())
         } {
             0 => Ok(()),
-            _ => Err("could not configure event icon"),
+            code => Err(ModError::rejected("set_event_icon", code)),
         }
     }
 
     /// Registers a named item. A mod may register multiple items.
-    pub fn register_item(&self, item: ItemSpec<'_>) -> Result<(), &'static str> {
-        if self.raw.abi_version < 22 {
-            return Err("generic items require RustLoader SDK ABI 22");
-        }
+    pub fn register_item(&self, item: ItemSpec<'_>) -> ModResult<()> {
+        self.require(Feature::Item)?;
         let api = unsafe { &*self.extended.cast::<RawContextV22>() };
         let spec = RawItemSpec {
             name: item.name.as_ptr(),
@@ -1358,7 +1321,7 @@ impl<'a> Context<'a> {
         };
         match unsafe { (api.register_item)(self.raw.mod_id, self.raw.logs_dir, &spec) } {
             0 => Ok(()),
-            _ => Err("could not register item"),
+            code => Err(ModError::rejected("register_item", code)),
         }
     }
 
@@ -1370,10 +1333,8 @@ impl<'a> Context<'a> {
         count: c_int,
         ingredients: &[ItemIngredient<'_>],
         station: Option<c_int>,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 22 {
-            return Err("named item recipes require RustLoader SDK ABI 22");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::ItemRecipe)?;
         let api = unsafe { &*self.extended.cast::<RawContextV22>() };
         let raw: Vec<_> = ingredients
             .iter()
@@ -1401,33 +1362,25 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not add item recipe"),
+            code => Err(ModError::rejected("add_item_recipe", code)),
         }
     }
 
-    pub fn set_item_attack(&self, item: &CStr, attack: ItemAttack) -> Result<(), &'static str> {
-        if self.raw.abi_version < 23 {
-            return Err("item attacks require RustLoader SDK ABI 23");
-        }
+    pub fn set_item_attack(&self, item: &CStr, attack: ItemAttack) -> ModResult<()> {
+        self.require(Feature::ItemAttack)?;
         let api = unsafe { &*self.extended.cast::<RawContextV23>() };
         match unsafe { (api.set_item_attack)(self.raw.mod_id, item.as_ptr(), &attack) } {
             0 => Ok(()),
-            _ => Err("could not configure item attack"),
+            code => Err(ModError::rejected("set_item_attack", code)),
         }
     }
 
-    pub fn set_item_equipment(
-        &self,
-        item: &CStr,
-        equipment: ItemEquipment,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 23 {
-            return Err("custom equipment requires RustLoader SDK ABI 23");
-        }
+    pub fn set_item_equipment(&self, item: &CStr, equipment: ItemEquipment) -> ModResult<()> {
+        self.require(Feature::ItemEquipment)?;
         let api = unsafe { &*self.extended.cast::<RawContextV23>() };
         match unsafe { (api.set_item_equipment)(self.raw.mod_id, item.as_ptr(), &equipment) } {
             0 => Ok(()),
-            _ => Err("could not configure equipment"),
+            code => Err(ModError::rejected("set_item_equipment", code)),
         }
     }
 
@@ -1438,10 +1391,8 @@ impl<'a> Context<'a> {
         body: &CStr,
         legs: &CStr,
         bonus: EquipBonus,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 23 {
-            return Err("armor sets require RustLoader SDK ABI 23");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::ArmorSet)?;
         let api = unsafe { &*self.extended.cast::<RawContextV23>() };
         match unsafe {
             (api.set_armor_set)(
@@ -1453,7 +1404,7 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not configure armor set"),
+            code => Err(ModError::rejected("set_armor_set", code)),
         }
     }
 
@@ -1466,10 +1417,8 @@ impl<'a> Context<'a> {
         width: c_int,
         height: c_int,
         rgba: &[u8],
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 23 {
-            return Err("armor textures require RustLoader SDK ABI 23");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::ArmorTexture)?;
         let api = unsafe { &*self.extended.cast::<RawContextV23>() };
         match unsafe {
             (api.set_armor_texture)(
@@ -1483,7 +1432,7 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not configure armor texture"),
+            code => Err(ModError::rejected("set_armor_texture", code)),
         }
     }
 
@@ -1495,10 +1444,8 @@ impl<'a> Context<'a> {
         width: c_int,
         height: c_int,
         rgba: &[u8],
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 23 {
-            return Err("accessory textures require RustLoader SDK ABI 23");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::AccessoryTexture)?;
         let api = unsafe { &*self.extended.cast::<RawContextV23>() };
         match unsafe {
             (api.set_accessory_texture)(
@@ -1512,7 +1459,7 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not configure accessory texture"),
+            code => Err(ModError::rejected("set_accessory_texture", code)),
         }
     }
 
@@ -1523,10 +1470,8 @@ impl<'a> Context<'a> {
         height: c_int,
         rgba: &[u8],
         options: ProjectileOptions,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 24 {
-            return Err("custom projectiles require RustLoader SDK ABI 24");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::Projectile)?;
         let api = unsafe { &*self.extended.cast::<RawContextV24>() };
         let spec = RawPlayerProjectile {
             name: name.as_ptr(),
@@ -1538,7 +1483,7 @@ impl<'a> Context<'a> {
         };
         match unsafe { (api.register_projectile)(self.raw.mod_id, &spec) } {
             0 => Ok(()),
-            _ => Err("could not register custom projectile"),
+            code => Err(ModError::rejected("register_projectile", code)),
         }
     }
 
@@ -1548,10 +1493,8 @@ impl<'a> Context<'a> {
         item: &CStr,
         projectile: &CStr,
         trigger: ProjectileTrigger,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 24 {
-            return Err("custom projectiles require RustLoader SDK ABI 24");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::ItemProjectile)?;
         let api = unsafe { &*self.extended.cast::<RawContextV24>() };
         match unsafe {
             (api.bind_projectile)(
@@ -1562,21 +1505,14 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not bind custom projectile"),
+            code => Err(ModError::rejected("bind_item_projectile", code)),
         }
     }
 
     /// Binds an ammo item or a weapon to a named category owned by this mod.
     /// Set `is_ammunition` for supplies, or clear it for weapons that consume them.
-    pub fn set_ammo_group(
-        &self,
-        item: &CStr,
-        group: &CStr,
-        is_ammunition: bool,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 24 {
-            return Err("custom ammo groups require RustLoader SDK ABI 24");
-        }
+    pub fn set_ammo_group(&self, item: &CStr, group: &CStr, is_ammunition: bool) -> ModResult<()> {
+        self.require(Feature::AmmoGroup)?;
         let api = unsafe { &*self.extended.cast::<RawContextV24>() };
         match unsafe {
             (api.set_ammo_group)(
@@ -1587,19 +1523,17 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not set custom ammo group"),
+            code => Err(ModError::rejected("set_ammo_group", code)),
         }
     }
 
     /// Runs once during functional equipment updates. Write the extra stats to `frame.bonus`.
-    pub fn set_equip_effect(&self, item: &CStr, effect: EquipEffect) -> Result<(), &'static str> {
-        if self.raw.abi_version < 24 {
-            return Err("equipment callbacks require RustLoader SDK ABI 24");
-        }
+    pub fn set_equip_effect(&self, item: &CStr, effect: EquipEffect) -> ModResult<()> {
+        self.require(Feature::EquipEffect)?;
         let api = unsafe { &*self.extended.cast::<RawContextV24>() };
         match unsafe { (api.set_equip_effect)(self.raw.mod_id, item.as_ptr(), effect) } {
             0 => Ok(()),
-            _ => Err("could not set equipment effect"),
+            code => Err(ModError::rejected("set_equip_effect", code)),
         }
     }
 
@@ -1610,10 +1544,8 @@ impl<'a> Context<'a> {
         body: &CStr,
         legs: &CStr,
         effect: EquipEffect,
-    ) -> Result<(), &'static str> {
-        if self.raw.abi_version < 24 {
-            return Err("equipment callbacks require RustLoader SDK ABI 24");
-        }
+    ) -> ModResult<()> {
+        self.require(Feature::ArmorSetEffect)?;
         let api = unsafe { &*self.extended.cast::<RawContextV24>() };
         match unsafe {
             (api.set_armor_set_effect)(
@@ -1625,7 +1557,7 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            _ => Err("could not set armor set effect"),
+            code => Err(ModError::rejected("set_armor_set_effect", code)),
         }
     }
 
@@ -1637,7 +1569,7 @@ impl<'a> Context<'a> {
         bolt_rgba: &[u8; 12 * 12 * 4],
         damage: c_int,
         threshold: c_int,
-    ) -> Result<(), &'static str> {
+    ) -> ModResult<()> {
         let spec = StackWeapon {
             name: name.as_ptr(),
             display: display.as_ptr(),
@@ -1649,8 +1581,11 @@ impl<'a> Context<'a> {
         match unsafe { (self.raw.register_stack_weapon)(self.raw.mod_id, self.raw.logs_dir, &spec) }
         {
             0 => Ok(()),
-            -2 => Err("invalid stack weapon"),
-            _ => Err("stack weapon registration failed; see the preceding log entry"),
+            -2 => Err(ModError::invalid(
+                "weapon",
+                "the kernel rejected the stack weapon spec",
+            )),
+            code => Err(ModError::rejected("register_stack_weapon", code)),
         }
     }
     /// # Safety
@@ -1691,7 +1626,7 @@ impl<'a> Context<'a> {
     }
 
     /// Queue a recipe using Terraria item IDs during initialization.
-    pub fn add_recipe(&self, recipe: Recipe<'_>) -> Result<(), &'static str> {
+    pub fn add_recipe(&self, recipe: Recipe<'_>) -> ModResult<()> {
         match unsafe {
             (self.raw.add_recipe)(
                 self.raw.mod_id,
@@ -1703,8 +1638,11 @@ impl<'a> Context<'a> {
             )
         } {
             0 => Ok(()),
-            -2 => Err("invalid recipe"),
-            _ => Err("recipe registration unavailable"),
+            -2 => Err(ModError::invalid(
+                "recipe",
+                "the kernel rejected the recipe",
+            )),
+            code => Err(ModError::rejected("add_recipe", code)),
         }
     }
 }

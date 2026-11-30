@@ -167,7 +167,7 @@ fn init(context: &Context<'_>) -> InitResult {
     if let Err(error) =
         context.set_accessory_texture(charm, AccessoryLayer::Neck, 40, 1120, &charm_sheet())
     {
-        context.log(rustloader_sdk::Level::Warn, error);
+        context.log(rustloader_sdk::Level::Warn, &error.to_string());
     }
     add_custom_attacks(context)?;
     Ok(())
