@@ -58,8 +58,8 @@
     {
       "id": "toolchain",
       "title": "一键工具链：新建 mod 模板、打包不用手配 NDK",
-      "status": "todo",
-      "note": "门槛问题：AI 和普通作者都装不了、也不想配 Android 工具链。"
+      "status": "doing",
+      "note": "tools/newmod.py 一条命令生成可编译模板（含 --declarative）；build-android.ps1 的 -Ndk 可省略（查 ANDROID_NDK_HOME / SDK ndk 目录）。待有 NDK 的机器上端到端再验一次。"
     },
     {
       "id": "install-flow",

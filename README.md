@@ -38,6 +38,8 @@ cp -r examples/hello examples/my-mod
 cargo check -p my-mod
 
 # 5. 打包（需要 NDK 与 TEFKernel 的 Windows DLL）
+# 新建模板：python tools/newmod.py examples/my-mod --id example.my_mod
+# -Ndk 可省略：脚本会自己找 ANDROID_NDK_HOME / Android SDK 的 ndk 目录
 pwsh -File .\tools\build-android.ps1 -Ndk 'D:\你的NDK' -KernelLib 'D:\你的TEFKernel.dll'
 ```
 
@@ -84,7 +86,7 @@ src/                   加载器本体（TEFKernel LoaderOps + RawContext 组装
 sdk/                   模组编译期链接的 SDK（rustloader-sdk）
 sdk/src/error.rs       Feature / ModError / ModResult / Capabilities
 examples/              可运行的最小示例（hello、items、combat、npc、event…）
-tools/                 build-android.ps1、gen_capabilities.py、check.ps1、status.py、triage_log.py、device-test.ps1、modc.py
+tools/                 newmod.py、build-android.ps1、gen_capabilities.py、check.ps1、status.py、triage_log.py、device-test.ps1、modc.py
 docs/                  上手、错误、迁移、架构、贡献、真机测试
 ```
 

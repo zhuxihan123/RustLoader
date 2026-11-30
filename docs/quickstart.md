@@ -15,6 +15,25 @@
 rustup target add aarch64-linux-android
 ```
 
+## 0.5 一条命令生成骨架（推荐）
+
+在仓库根目录：
+
+```powershell
+python tools/newmod.py examples/my-mod --id example.my_mod --name "我的剑"
+```
+
+生成的目录里 `Cargo.toml` / `src/lib.rs` / `Info.json` / `rustmod.json` 都已填好，
+`cargo check` 应当直接通过；改 `src/lib.rs` 即可。
+
+只写数据、不写 Rust 的话加 `--declarative`：会生成 `mod.toml` 模板并自动跑一次
+`modc`，之后改 `mod.toml` 再执行 `python tools/modc.py build <目录>`。
+
+打包时 `python tools/build-android.ps1` 可以不带 `-Ndk`：脚本会依次查
+`ANDROID_NDK_HOME`、`ANDROID_NDK_ROOT`、Android SDK 的 `ndk\` 目录；都找不到才报错。
+
+下面的章节解释每个文件，手改时对照看。
+
 ## 1. 最小 mod 的四个文件
 
 ```
