@@ -842,7 +842,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mods = config_mods(logs_dir);
     trace(&format!("menu: config mods={}", mods.len()));
 
-    Some(Menu {
+    let mut menu = Menu {
         batch: batch_field,
         draw_rect,
         draw_text,
@@ -861,7 +861,10 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         ui: Ui::default(),
         texts: std::collections::HashMap::new(),
         _roots: [label_root, title_root, body_root, back_root],
-    })
+    };
+    warm_texts(&mut menu);
+    trace("menu: strings warmed");
+    Some(menu)
 }
 
 const ROW_BG: Rgba = Rgba {
@@ -1325,6 +1328,7 @@ unsafe fn capture_touch() {
         set_mouse_left(false);
     }
     menu.ui.press_prev = pressed;
+    warm_texts(menu);
 }
 
 /// Applies an edit to one row of the open mod and writes it back.
@@ -1342,6 +1346,33 @@ fn change_row(menu: &mut Menu, index: usize, edit: impl FnOnce(&mut Row)) {
     save_row(&entry.dir, row);
 }
 
+fn screen_name(screen: Option<Screen>) -> &'static str {
+    match screen {
+        Some(Screen::Mods) => "mods",
+        Some(Screen::Detail(_)) => "detail",
+        None => "none",
+    }
+}
+
+/// Writes a stage marker into `rustloader.log` (the file survives crashes).
+fn trace_line(message: &str) {
+    let ptr = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = crate::write_log(ptr, 2, message.as_ptr(), message.len());
+    }
+}
+
+static DRAW_TRACES: AtomicU64 = AtomicU64::new(0);
+
+/// Draws only strings that already exist: creating managed strings while a
+/// SpriteBatch is open crashes the game.
+fn cached_text(menu: &Menu, text: &str) -> Option<Handle> {
+    menu.texts.get(text).map(|(handle, _)| *handle)
+}
+
 unsafe fn text_handle(menu: &mut Menu, text: &str) -> Option<Handle> {
     if let Some((handle, _)) = menu.texts.get(text) {
         return Some(*handle);
@@ -1349,6 +1380,40 @@ unsafe fn text_handle(menu: &mut Menu, text: &str) -> Option<Handle> {
     let (handle, root) = rooted_string(text)?;
     menu.texts.insert(text.to_owned(), (handle, root));
     Some(handle)
+}
+
+/// Creates every string the panel will want, outside of the draw callback.
+unsafe fn warm_texts(menu: &mut Menu) {
+    let mut wanted: Vec<String> = vec![
+        "模组设置".to_owned(),
+        "关闭".to_owned(),
+        "返回".to_owned(),
+        "还没有模组声明设置项".to_owned(),
+        "上下拖动可滚动列表".to_owned(),
+        "输入数值".to_owned(),
+        "—".to_owned(),
+        "−".to_owned(),
+        "+".to_owned(),
+        "‹".to_owned(),
+        "›".to_owned(),
+        "确定".to_owned(),
+        "取消".to_owned(),
+        "清除".to_owned(),
+    ];
+    for digit in 0..=9 {
+        wanted.push(digit.to_string());
+    }
+    for entry in &menu.mods {
+        wanted.push(entry.name());
+        wanted.push(format!("{} 项 >", entry.rows.len()));
+        for row in &entry.rows {
+            wanted.push(row.label.clone());
+            wanted.push(row.shown());
+        }
+    }
+    for text in wanted {
+        let _ = text_handle(menu, &text);
+    }
 }
 
 unsafe fn draw_menu() {
@@ -1378,11 +1443,24 @@ unsafe fn draw_menu() {
     };
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let entry = settings_entry(width, height);
+    if DRAW_TRACES.fetch_add(1, Ordering::Relaxed) < 6 {
+        trace_line(&format!(
+            "draw: frame {width}x{height} open={open} mods={} screen={}",
+            menu.mods.len(),
+            screen_name(menu.ui.screen)
+        ));
+    }
 
     if !open {
         let row_tex = ensure_row_tex(menu.create_tex, entry.w, entry.h);
         if row_tex.is_null() {
             return;
+        }
+        if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+            trace_line(&format!(
+                "draw: entry paint {} {} {} {}",
+                entry.x, entry.y, entry.w, entry.h
+            ));
         }
         paint(row_tex, entry.x, entry.y, entry.w, entry.h);
         let side = entry.h * 3 / 4;
@@ -1393,7 +1471,10 @@ unsafe fn draw_menu() {
             side,
             side,
         );
-        if let Some(handle) = text_handle(menu, "模组设置") {
+        if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+            trace_line("draw: entry text");
+        }
+        if let Some(handle) = cached_text(menu, "模组设置") {
             text(
                 handle,
                 entry.x + entry.w / 2 + entry.h / 3,
@@ -1407,6 +1488,12 @@ unsafe fn draw_menu() {
     }
 
     let panel = panel_rect(width, height);
+    if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+        trace_line(&format!(
+            "draw: panel {} {} {} {}",
+            panel.x, panel.y, panel.w, panel.h
+        ));
+    }
     paint(menu.panel_tex, panel.x, panel.y, panel.w, panel.h);
     let screen = menu.ui.screen.unwrap_or(Screen::Mods);
     let heading = match screen {
@@ -1417,7 +1504,7 @@ unsafe fn draw_menu() {
             .map(|entry| entry.name())
             .unwrap_or_default(),
     };
-    let heading = text_handle(menu, &heading);
+    let heading = cached_text(menu, &heading);
     let back_area = Rect {
         x: panel.x + 10,
         y: panel.y + 8,
@@ -1476,7 +1563,7 @@ unsafe fn draw_menu() {
     match screen {
         Screen::Mods => {
             if menu.mods.is_empty() {
-                if let Some(handle) = text_handle(menu, "还没有模组声明设置项") {
+                if let Some(handle) = cached_text(menu, "还没有模组声明设置项") {
                     text(
                         handle,
                         content.x + content.w / 2,
@@ -1505,7 +1592,7 @@ unsafe fn draw_menu() {
                 if !row_tex.is_null() {
                     paint(row_tex, content.x, y, content.w, row_h - 6);
                 }
-                if let Some(handle) = text_handle(menu, name) {
+                if let Some(handle) = cached_text(menu, name) {
                     text(
                         handle,
                         content.x + 14,
@@ -1515,7 +1602,7 @@ unsafe fn draw_menu() {
                         ROW_TEXT,
                     );
                 }
-                if let Some(handle) = text_handle(menu, count) {
+                if let Some(handle) = cached_text(menu, count) {
                     text(
                         handle,
                         content.x + content.w - 14,
@@ -1560,7 +1647,7 @@ unsafe fn draw_menu() {
                 if !row_tex.is_null() {
                     paint(row_tex, content.x, y, content.w, row_h - 6);
                 }
-                if let Some(handle) = text_handle(menu, label) {
+                if let Some(handle) = cached_text(menu, label) {
                     text(
                         handle,
                         content.x + 14,
@@ -1582,7 +1669,7 @@ unsafe fn draw_menu() {
                         }
                     }
                     RowKind::Int { .. } => {
-                        if let Some(handle) = text_handle(menu, shown) {
+                        if let Some(handle) = cached_text(menu, shown) {
                             text(
                                 handle,
                                 right - 52,
@@ -1597,7 +1684,7 @@ unsafe fn draw_menu() {
                         let plus = (right - btn, minus.1, btn, btn);
                         paint(menu.track_tex, minus.0, minus.1, btn, btn);
                         paint(menu.track_tex, plus.0, plus.1, btn, btn);
-                        if let Some(handle) = text_handle(menu, "−") {
+                        if let Some(handle) = cached_text(menu, "−") {
                             text(
                                 handle,
                                 minus.0 + btn / 2,
@@ -1607,7 +1694,7 @@ unsafe fn draw_menu() {
                                 ROW_TEXT,
                             );
                         }
-                        if let Some(handle) = text_handle(menu, "+") {
+                        if let Some(handle) = cached_text(menu, "+") {
                             text(
                                 handle,
                                 plus.0 + btn / 2,
@@ -1630,7 +1717,7 @@ unsafe fn draw_menu() {
                         );
                     }
                     RowKind::Enum(_) => {
-                        if let Some(handle) = text_handle(menu, shown) {
+                        if let Some(handle) = cached_text(menu, shown) {
                             text(
                                 handle,
                                 right - 24,
@@ -1640,10 +1727,10 @@ unsafe fn draw_menu() {
                                 VALUE_TEXT,
                             );
                         }
-                        if let Some(handle) = text_handle(menu, "‹") {
+                        if let Some(handle) = cached_text(menu, "‹") {
                             text(handle, right - 120, y + (row_h - 6) / 2, 1.2, 0.5, ROW_TEXT);
                         }
-                        if let Some(handle) = text_handle(menu, "›") {
+                        if let Some(handle) = cached_text(menu, "›") {
                             text(handle, right - 6, y + (row_h - 6) / 2, 1.2, 0.5, ROW_TEXT);
                         }
                     }
@@ -1653,13 +1740,16 @@ unsafe fn draw_menu() {
         }
     }
 
+    if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
+        trace_line("draw: content done");
+    }
     if total > content.h {
         let (track, thumb) = scroll_thumb(panel, total, content.h, scroll);
         paint(menu.track_tex, track.x, track.y, track.w, track.h);
         paint(menu.fill_tex, thumb.x, thumb.y, thumb.w, thumb.h);
     }
 
-    if let Some(handle) = text_handle(menu, "上下拖动可滚动列表") {
+    if let Some(handle) = cached_text(menu, "上下拖动可滚动列表") {
         text(
             handle,
             panel.x + panel.w / 2,
@@ -1674,7 +1764,7 @@ unsafe fn draw_menu() {
         paint(menu.dim_tex, panel.x, panel.y, panel.w, panel.h);
         let pad = keypad_rect(width, height);
         paint(menu.panel_tex, pad.x, pad.y, pad.w, pad.h);
-        if let Some(handle) = text_handle(menu, "输入数值") {
+        if let Some(handle) = cached_text(menu, "输入数值") {
             text(handle, pad.x + pad.w / 2, pad.y - 18, 1.2, 0.5, ROW_TEXT);
         }
         let shown = if buffer.is_empty() {
@@ -1682,7 +1772,7 @@ unsafe fn draw_menu() {
         } else {
             buffer.clone()
         };
-        if let Some(handle) = text_handle(menu, &shown) {
+        if let Some(handle) = cached_text(menu, &shown) {
             text(
                 handle,
                 pad.x + pad.w / 2,
@@ -1705,7 +1795,7 @@ unsafe fn draw_menu() {
                 rect.w,
                 rect.h,
             );
-            if let Some(handle) = text_handle(menu, label) {
+            if let Some(handle) = cached_text(menu, label) {
                 text(
                     handle,
                     rect.x + rect.w / 2,
