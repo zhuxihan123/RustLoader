@@ -20,6 +20,7 @@
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
 | 装到手机 / 更新 / 卸载 | [install-flow.md](install-flow.md) |
 | 拿一个测试版给别人试，先看什么 | [release-notes.md](release-notes.md)（本版范围、验收清单、已知问题） |
+| 反射为什么被关掉 / 构建标识怎么算 | [build-identity.md](build-identity.md)（两个文件的 SHA-256 门控） |
 | 发一个版本 | [releasing.md](releasing.md)（门禁、产物、校验和、tag 与 Release） |
 | 想清楚"对比 LuaLoader 强在哪、还缺什么" | [positioning.md](positioning.md)（形态差异、反射口设计、NDK 门槛、优先级） |
 | 想让开发期安装全自动（提案） | [proposal-dev-scan.md](proposal-dev-scan.md) |
