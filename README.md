@@ -8,7 +8,7 @@ AI 改完代码可以自己验证，不需要每次都进真机看 `logcat`。
 
 | | |
 | --- | --- |
-| Loader 版本 | 0.1.81 |
+| Loader 版本 | 0.1.82 |
 | SDK ABI | 24 |
 | 游戏 | 1.4.6 PE，Android arm64 |
 | 运行方式 | TEFKernel 加载 `.so`（Android 上经 `memdl` 从内存加载） |

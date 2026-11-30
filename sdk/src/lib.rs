@@ -1647,6 +1647,10 @@ impl<'a> Context<'a> {
     }
 
     /// Binds a projectile owned by this mod to a weapon or ammunition item.
+    ///
+    /// Call [`Self::set_item_attack`] on `item` **before** this method: the
+    /// binding reads the item's attack, and the loader rejects the binding with
+    /// `-2` when no attack is set yet.
     pub fn bind_item_projectile(
         &self,
         item: &CStr,

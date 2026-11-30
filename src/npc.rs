@@ -128,6 +128,7 @@ struct Data {
     pixels: Vec<u8>,
     npc_fields: [(Handle, c_int); 7],
     item_fields: [(Handle, c_int); 3],
+    consumable: Handle,
     use_style: Handle,
     pos: Handle,
     net_mode: Handle,
@@ -1039,6 +1040,7 @@ unsafe extern "C" fn item_defaults(raw: *mut weapon::Item, object: Handle) {
     for (field, value) in data.item_fields {
         set(field, object, value);
     }
+    set(data.consumable, object, true);
     set(data.use_style, object, 4_u8);
 }
 
@@ -1113,6 +1115,10 @@ unsafe extern "C" fn summon(raw: *mut weapon::Item, player: Handle, _item: Handl
     let Some(id) = id.filter(|id| *id > 0) else {
         return;
     };
+    if npc_action::count_npcs(id).is_some_and(|count| count >= 1) {
+        data.log(0, &format!("NPC summon skipped: type {id} already alive"));
+        return;
+    }
     if data.options.town {
         if !register_town_ids(data, id) {
             data.log(
@@ -1423,13 +1429,16 @@ pub(super) unsafe extern "C" fn register_extended(
         (field(item, c"maxStack".as_ptr()), 1),
     ];
     let use_style = field(item, c"useStyle".as_ptr());
+    let consumable = field(item, c"consumable".as_ptr());
     let pos = field(entity, c"position".as_ptr());
     let net_mode = field(main, c"netMode".as_ptr());
     if npc_fields
         .iter()
         .chain(&item_fields)
         .any(|(h, _)| h.is_null())
-        || [use_style, pos, net_mode].iter().any(|h| h.is_null())
+        || [consumable, use_style, pos, net_mode]
+            .iter()
+            .any(|h| h.is_null())
         || flags.iter().any(|(h, _)| h.is_null())
         || (options.ai.is_some() && velocity.is_null())
         || (options.town && (npc_type.is_null() || housing_category.is_null()))
@@ -1601,6 +1610,7 @@ pub(super) unsafe extern "C" fn register_extended(
         pixels: weapon::pixels(std::slice::from_raw_parts(spec.pixels, 32 * 32 * 4), 32),
         npc_fields,
         item_fields,
+        consumable,
         use_style,
         pos,
         net_mode,

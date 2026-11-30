@@ -243,6 +243,12 @@ pub(super) fn reset_world(data: &Data) {
     }
 }
 
+/// 世界中当前存活（active && type == kind）的 NPC 数量，用于召唤去重。
+pub(super) fn count_npcs(kind: c_int) -> Option<c_int> {
+    GAME.get()
+        .map(|game| unsafe { (game.count)(kind, ptr::null_mut()) })
+}
+
 unsafe fn environment(game: &Game, player: Handle) -> Option<NpcEnvironment> {
     let is_night = !read::<bool>(game.daytime as Handle, ptr::null_mut())?;
     let mut biomes = 0;

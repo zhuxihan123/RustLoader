@@ -7,6 +7,11 @@
 ## 未发布（开发中）
 
 ### 新增
+- **召唤物去重 + 消耗（0.1.82）**：召唤物品（`register_npc`/`register_slime` 内部
+  私造的召唤道具）现在按 `CountNPCS(id) >= 1` 去重——同类型 NPC 世界中已存活时
+  直接跳过召唤、不消耗物品，并写 `NPC summon skipped: type <id> already alive`；
+  召唤物品同时标 `consumable = true`，召唤成功后正常消耗。之前 boss 与城镇 NPC
+  都能重复召唤出多个、且召唤物从不消耗。
 - **dev-scan（实验性，opt-in）**：开发期目录扫描，让 mod 在改完后不用走 TEF
   管理器导入也能加载。默认关闭，开关是 `<mods>/zhuxihan123.rustloader/dev-scan`
   （一行一个包 ID）。详见 `docs/install-flow.md`。
