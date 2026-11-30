@@ -213,6 +213,8 @@ static MENU: OnceLock<Option<Menu>> = OnceLock::new();
 static MENU_READ_LOGGED: AtomicBool = AtomicBool::new(false);
 static MENU_TRIED: AtomicBool = AtomicBool::new(false);
 static LOGS_DIR: AtomicUsize = AtomicUsize::new(0);
+static ROW_TEX: AtomicUsize = AtomicUsize::new(0);
+static ROW_TEX_SIZE: AtomicU64 = AtomicU64::new(0);
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -225,6 +227,7 @@ struct Menu {
     draw_text: DrawText,
     row_tex: Handle,
     edge_tex: Handle,
+    create_tex: unsafe extern "C" fn(c_int, c_int, c_int, *mut u8, usize) -> Handle,
     panel_tex: Handle,
     icon: Handle,
     screen_w: Slot,
@@ -273,6 +276,76 @@ unsafe fn rooted_string(text: &str) -> Option<(Handle, Handle)> {
     }
     let kept = root(value);
     Some((value, kept))
+}
+
+fn rounded_pixels(w: usize, h: usize, fill: Rgba, edge: Rgba) -> Vec<u8> {
+    let mut px = vec![0u8; w * h * 4];
+    if w < 4 || h < 4 {
+        return px;
+    }
+    let r = ((h as f32) * 0.28).min((w as f32) * 0.5);
+    for y in 0..h {
+        for x in 0..w {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+            let cx = fx.clamp(r, w as f32 - r);
+            let cy = fy.clamp(r, h as f32 - r);
+            let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+            if d > r {
+                continue;
+            }
+            let depth = r - d;
+            // Rim of 3px, then the face. Light comes from the top-left.
+            let light = (1.0 - fy / h as f32).clamp(0.0, 1.0);
+            let mut colour = if depth < 3.0 {
+                [
+                    (edge.r as f32 + 35.0 * light) as u8,
+                    (edge.g as f32 + 40.0 * light) as u8,
+                    (edge.b as f32 + 45.0 * light) as u8,
+                    edge.a,
+                ]
+            } else {
+                [
+                    (fill.r as f32 + 18.0 * light) as u8,
+                    (fill.g as f32 + 22.0 * light) as u8,
+                    (fill.b as f32 + 28.0 * light) as u8,
+                    fill.a,
+                ]
+            };
+            if depth >= 3.0 && depth < 4.0 {
+                colour = [
+                    colour[0].saturating_sub(12),
+                    colour[1].saturating_sub(12),
+                    colour[2].saturating_sub(12),
+                    colour[3],
+                ];
+            }
+            let at = (y * w + x) * 4;
+            px[at..at + 4].copy_from_slice(&colour);
+        }
+    }
+    px
+}
+
+unsafe fn ensure_row_tex(
+    create_tex: unsafe extern "C" fn(c_int, c_int, c_int, *mut u8, usize) -> Handle,
+    w: i32,
+    h: i32,
+) -> Handle {
+    let key = ((w as u64) << 32) | h as u32 as u64;
+    if ROW_TEX_SIZE.load(Ordering::Relaxed) == key {
+        let handle = ROW_TEX.load(Ordering::Relaxed) as Handle;
+        if !handle.is_null() {
+            return handle;
+        }
+    }
+    let mut pixels = rounded_pixels(w as usize, h as usize, ROW_BG, EDGE_BG);
+    let handle = create_tex(w, h, 4, pixels.as_mut_ptr(), pixels.len());
+    if !handle.is_null() {
+        ROW_TEX.store(handle as usize, Ordering::Relaxed);
+        ROW_TEX_SIZE.store(key, Ordering::Relaxed);
+    }
+    handle
 }
 
 #[derive(Clone, Copy)]
@@ -420,6 +493,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         draw_text,
         row_tex,
         edge_tex,
+        create_tex,
         panel_tex,
         icon: icon_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
@@ -548,18 +622,10 @@ unsafe fn draw_menu() {
         let y = height * 77 / 100;
         let inside = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + h;
         let bg = if inside { ROW_BG_HOT } else { ROW_BG };
-        (menu.draw_rect)(batch, menu.edge_tex, Rect { x, y, w, h }, WHITE);
-        (menu.draw_rect)(
-            batch,
-            menu.row_tex,
-            Rect {
-                x: x + 3,
-                y: y + 3,
-                w: w - 6,
-                h: h - 6,
-            },
-            WHITE,
-        );
+        let row_tex = ensure_row_tex(menu.create_tex, w, h);
+        if !row_tex.is_null() {
+            (menu.draw_rect)(batch, row_tex, Rect { x, y, w, h }, WHITE);
+        }
         let side = h * 3 / 4;
         (menu.draw_rect)(
             batch,
