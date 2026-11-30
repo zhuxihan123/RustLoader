@@ -241,17 +241,36 @@ unsafe fn hook_one(
 /// # Safety
 /// `logs_dir` must be a valid NUL-terminated path.
 pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
-    if logs_dir.is_null() || INSTALLED.set(()).is_err() {
+    if logs_dir.is_null() {
+        return;
+    }
+    // Stage tracing goes through the loader's own log path: if `probe.log`
+    // cannot be created we still learn where the install stopped.
+    let trace = |message: &str| {
+        let _ = crate::write_log(logs_dir, 2, message.as_ptr(), message.len());
+    };
+    trace("probe: install_once reached");
+    if INSTALLED.set(()).is_err() {
+        trace("probe: install_once skipped (already installed in this process)");
         return;
     }
     let Ok(dir) = CStr::from_ptr(logs_dir).to_str().map(Path::new) else {
+        trace("probe: logs_dir is not valid UTF-8");
         return;
     };
-    let file = OpenOptions::new()
+    trace(&format!("probe: logs_dir={}", dir.display()));
+    let file = match OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("probe.log"));
-    let Ok(file) = file else { return };
+        .open(dir.join("probe.log"))
+    {
+        Ok(file) => file,
+        Err(error) => {
+            trace(&format!("probe: cannot open probe.log: {error}"));
+            return;
+        }
+    };
+    trace("probe: probe.log opened");
     *LOG.lock().unwrap() = Some(file);
     let _ = START.set(Instant::now());
 
@@ -370,6 +389,11 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         missing.join(","),
         window_state()
     );
+    trace(&format!(
+        "probe: install finished hooks=[{}] missing=[{}]",
+        installed.join(","),
+        missing.join(",")
+    ));
     if let Ok(mut guard) = LOG.lock() {
         if let Some(file) = guard.as_mut() {
             let _ = writeln!(file, "{line}");
