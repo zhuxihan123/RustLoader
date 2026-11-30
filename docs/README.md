@@ -21,6 +21,7 @@
 | 装到手机 / 更新 / 卸载 | [install-flow.md](install-flow.md) |
 | 拿一个测试版给别人试，先看什么 | [release-notes.md](release-notes.md)（本版范围、验收清单、已知问题） |
 | 发一个版本 | [releasing.md](releasing.md)（门禁、产物、校验和、tag 与 Release） |
+| 想清楚"对比 LuaLoader 强在哪、还缺什么" | [positioning.md](positioning.md)（形态差异、反射口设计、NDK 门槛、优先级） |
 | 想让开发期安装全自动（提案） | [proposal-dev-scan.md](proposal-dev-scan.md) |
 | 看项目进度、离正式版还差什么 | 运行 `tools\status.bat`（数据源 `status.json`） |
 | 一键真机测试（启动、抓日志、分诊） | 运行 `tools\device-test.bat <模组ID>`，见 [device-testing.md](device-testing.md) |
