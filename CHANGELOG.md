@@ -18,12 +18,19 @@
 - **一键工具链**：`tools/newmod.py`（生成 mod 骨架）、
   `tools/device-test.ps1`（一键真机测试）、`tools/push-mod.ps1`（推包助手）、
   `tools/status.py`（进度自查）。
+- **排障工具**：`tools/mod_diagnose.py`（编译/加载/注册/自测/崩溃五类信号扫描，
+  支持 `--baseline` 对照与 `--source` 源码候选；没装 ripgrep 时用 Python 遍历）、
+  `tools/combat_trace.py`（一次复现的状态转移时间线）。流程见 `docs/troubleshooting.md`。
+- **启动标记**：加载器每个进程写一行 `rustloader <版本> (ABI <N>) starting`，
+  日志可以按启动切段，排障工具自动从最后一个标记开始读。
 
 ### 修复
 - **链球（Flail）行为对齐原版 `AI_015_Flails`**：扔出后飞满 10 帧或到达射程会
   自己收回（之前会一直飞出去不回来）；飞行中再按住使用键会悬挂、受重力下坠；
   从悬挂状态松手会快速抽回。日志会打印 `Flail released` / `Flail held` /
   `Flail retracting`。
+- **链球落地后消失**：根因是自定义弹幕的 `aiStyle` 为 0，引擎的通用弹幕碰撞会在
+  Rust 回调之外销毁弹幕；修法与证据见下面 0.1.75 三条与 `docs/troubleshooting.md`。
 - **链球碰方块不再被杀**：`tile_contact` 以前会把链球切到回收态，落地瞬间
   因为离玩家太近（<16 像素）被回收逻辑直接杀掉。现在链球碰方块不切状态，
   交给引擎挡住，按住时会老实躺在地上。

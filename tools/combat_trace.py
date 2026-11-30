@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+import sys
 
 RULES = (
     ("Flail started spinning", "开始旋转", "update"),
@@ -20,27 +21,41 @@ RULES = (
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, help="RustLoader 战斗模组日志")
     parser.add_argument("--focus", choices=("flail", "charge", "beam"), default="flail")
     parser.add_argument("--from-line", type=int, help="复现起始行（含）")
     parser.add_argument("--to-line", type=int, help="复现结束行（含）")
     args = parser.parse_args()
-    start = args.from_line if args.from_line is not None else 1
-    if start < 1 or (args.to_line is not None and args.to_line < start):
-        parser.error("行号范围无效")
     try:
         data = args.log.read_bytes()
     except OSError as error:
         parser.error(str(error))
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     lines = data.decode(encoding, errors="replace").splitlines()
+    boot = None
+    for number, line in enumerate(lines, 1):
+        if " starting" in line and "rustloader" in line:
+            boot = (number, line.strip())
+    start = args.from_line
+    if start is None and boot is not None:
+        start, banner = boot
+        print(f"按启动标记切段：{banner}")
+    if start is None:
+        start = 1
+    if start < 1 or (args.to_line is not None and args.to_line < start):
+        parser.error("行号范围无效")
     end = min(args.to_line or len(lines), len(lines))
     prefix = {"flail": "Flail", "charge": "Charge", "beam": "Player beam"}[args.focus]
     hits = []
     print(f"{args.log} | 行 {start}–{end} | {args.focus}")
-    if args.from_line is None or args.to_line is None:
-        print("时间窗未完全限定，可能混入旧版本或多次复现。")
+    if boot is None and args.from_line is None:
+        print("没有启动标记，时间窗未限定，可能混入旧版本或多次复现。")
     for number, line in enumerate(lines[start - 1:end], start):
         for marker, label, function in RULES:
             if marker.startswith(prefix) and marker in line:

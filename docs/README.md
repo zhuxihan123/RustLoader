@@ -14,6 +14,7 @@
 | 把旧代码升级到结构化错误 API | [migration-0.1.67.md](migration-0.1.67.md) |
 | 担心以后升级要反复适配 | [compatibility.md](compatibility.md)（破坏性变更已冻结） |
 | 想改加载器或 SDK 本身 | [architecture.md](architecture.md)、[contributing.md](contributing.md) |
+| 真机上 mod 行为不对，想知道为什么 | [troubleshooting.md](troubleshooting.md)（先定版本和窗口，再改代码） |
 | 在手机上验证一个包 | [device-testing.md](device-testing.md) |
 | 装到手机 / 更新 / 卸载 | [install-flow.md](install-flow.md) |
 | 想让开发期安装全自动（提案） | [proposal-dev-scan.md](proposal-dev-scan.md) |

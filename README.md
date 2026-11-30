@@ -8,7 +8,7 @@ AI 改完代码可以自己验证，不需要每次都进真机看 `logcat`。
 
 | | |
 | --- | --- |
-| Loader 版本 | 0.1.75 |
+| Loader 版本 | 0.1.76 |
 | SDK ABI | 24 |
 | 游戏 | 1.4.6 PE，Android arm64 |
 | 运行方式 | TEFKernel 加载 `.so`（Android 上经 `memdl` 从内存加载） |
@@ -88,7 +88,7 @@ src/                   加载器本体（TEFKernel LoaderOps + RawContext 组装
 sdk/                   模组编译期链接的 SDK（rustloader-sdk）
 sdk/src/error.rs       Feature / ModError / ModResult / Capabilities
 examples/              可运行的最小示例（hello、items、combat、npc、event…）
-tools/                 newmod.py、build-android.ps1、gen_capabilities.py、check.ps1、status.py、triage_log.py、device-test.ps1、modc.py
+tools/                 newmod.py、build-android.ps1、gen_capabilities.py、check.ps1、status.py、triage_log.py、mod_diagnose.py、combat_trace.py、device-test.ps1、modc.py
 docs/                  上手、错误、迁移、架构、贡献、真机测试
 ```
 

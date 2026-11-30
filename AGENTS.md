@@ -14,6 +14,9 @@
 | 5 | [docs/errors.md](docs/errors.md) | 报错原文 → 该改什么 |
 | 6 | [docs/declarative-toml.md](docs/declarative-toml.md) | 只写数据、不写 Rust 的路径 |
 
+真机行为不对、需要查为什么时读 [docs/troubleshooting.md](docs/troubleshooting.md)：
+先确定版本和复现窗口，再用日志证明因果，最后才改代码。
+
 只写数据的 mod 到第 6 步为止；需要新能力再读
 [docs/contributing.md](docs/contributing.md)（改 SDK/加载器的九步链路）。
 
@@ -45,6 +48,8 @@
 | 打 Android 包 | `python tools/build-android.ps1`（`-Ndk` 可省略，脚本自己找） |
 | 真机测一个包 | `python tools/device-test.ps1 -ModId <pkgId>` |
 | 只看日志结论 | `python tools/triage_log.py --strict <rustloader.log>` |
+| 真机行为不对，查为什么 | `python tools/mod_diagnose.py <log> --match <关键词> --source .`，流程见 [docs/troubleshooting.md](docs/troubleshooting.md) |
+| 看一次战斗的状态转移 | `python tools/combat_trace.py <rustloader.log> --focus flail` |
 | 看还差什么才能发布 | `python tools/status.py` |
 | 提交前 | `python tools/check_versions.py` + `python tools/gen_capabilities.py --check` |
 

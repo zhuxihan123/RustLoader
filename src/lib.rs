@@ -219,6 +219,25 @@ const LOADER_ID: &str = "zhuxihan123.rustloader";
 /// 所以在第一个 mod 的 load_mod 里懒触发最可靠。
 static DEV_SCANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// 每个进程只写一次启动标记（写进第一个被加载 mod 的日志）。
+///
+/// 日志是追加的，同一份文件里会混着好几个版本的多次启动；没有标记就只能靠
+/// 人工回忆"这段是哪个包跑的"。有了这一行，`tools/combat_trace.py` 和人工排查
+/// 都能按最近一次启动切段。
+static BOOT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe fn log_boot(manifest: &Manifest) {
+    if manifest.logs_dir.is_null() || BOOT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let text = format!(
+        "rustloader {} (ABI {}) starting",
+        env!("CARGO_PKG_VERSION"),
+        ABI_VERSION
+    );
+    write_log(manifest.logs_dir, 0, text.as_ptr(), text.len());
+}
+
 /// dev-scan 只接受形如 `example.demo` 的包 ID，拒绝路径分隔符与 `..`，防止越界。
 fn dev_id_allowed(id: &str) -> bool {
     !id.is_empty()
@@ -513,6 +532,7 @@ unsafe fn operate(
 
 unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |manifest, id, mods| {
+        log_boot(manifest);
         if !mods.contains_key(id.to_bytes()) {
             let module = open_mod(manifest, id).map_err(|code| {
                 if let Ok(directory) = path_text(manifest.private_dir) {
