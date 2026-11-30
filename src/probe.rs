@@ -342,6 +342,9 @@ unsafe fn ensure_row_tex(
     let mut pixels = rounded_pixels(w as usize, h as usize, ROW_BG, EDGE_BG);
     let handle = create_tex(w, h, 4, pixels.as_mut_ptr(), pixels.len());
     if !handle.is_null() {
+        if let Some(root) = super::patchlib_object_root {
+            let _ = root(handle);
+        }
         ROW_TEX.store(handle as usize, Ordering::Relaxed);
         ROW_TEX_SIZE.store(key, Ordering::Relaxed);
     }
@@ -475,6 +478,23 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mut icon = icon_pixels();
     let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
     trace(&format!("menu: icon texture={:#x}", icon_tex as usize));
+
+    // Managed objects: without a GC root the collector frees them between world
+    // sessions, which shows up as a vanishing row and a native crash.
+    let mut rooted = 0;
+    for texture in [row_tex, edge_tex, panel_tex, icon_tex] {
+        if texture.is_null() {
+            continue;
+        }
+        if let Some(root) = super::patchlib_object_root {
+            if let Some(handle) = root(texture) {
+                if !handle.is_null() {
+                    rooted += 1;
+                }
+            }
+        }
+    }
+    trace(&format!("menu: rooted {rooted} textures"));
     if row_tex.is_null() || panel_tex.is_null() || icon_tex.is_null() {
         trace("menu: could not create the row/panel/icon textures");
         return None;
