@@ -263,6 +263,12 @@ static TXN_DRAW: AtomicUsize = AtomicUsize::new(0);
 /// native-draw attempt (Location is restored immediately after the call).
 static VANILLA_LAST: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_COUNT: AtomicI32 = AtomicI32::new(0);
+/// The layout pointer the game itself passes into `GUITransactionButton$$Draw`
+/// (captured by the pre hook, first argument slot).
+static VANILLA_REAL_LAYOUT: AtomicUsize = AtomicUsize::new(0);
+/// The hook's instance parameter for the same call, kept for comparison.
+static VANILLA_REAL_INSTANCE: AtomicUsize = AtomicUsize::new(0);
+static EVIDENCE_LOGGED: AtomicBool = AtomicBool::new(false);
 static NATIVE_ENTRY_TRIED: AtomicBool = AtomicBool::new(false);
 static PAUSE_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_DUMPED: AtomicBool = AtomicBool::new(false);
@@ -1499,6 +1505,14 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
                 let method = named(txn_ty, c"Draw".as_ptr(), 9, names.as_ptr());
                 if !method.is_null() {
                     TXN_DRAW.store(pointer(method) as usize, Ordering::Relaxed);
+                    // Evidence hook: watch the vanilla calls so the next build
+                    // borrows the layout object the game actually uses.
+                    let install = weapon::patchlib_install_prepost_hook;
+                    let hooked = match install {
+                        Some(install) => install(method, Some(on_txn_draw_pre), None) >= 0,
+                        None => false,
+                    };
+                    trace(&format!("menu: capture hook installed={hooked}"));
                 }
             }
         }
@@ -1807,66 +1821,68 @@ fn entry_touch(width: i32, height: i32) -> Rect {
     }
 }
 
-/// One frame: borrow the last vanilla layout object, aim it at our entry slot,
-/// let the game's own button renderer draw it, then restore the Location.
-/// Returns true when the native draw was invoked (the caller skips its row).
+/// Evidence-only for now: the native Draw call crashed the game even with the
+/// correct nine-argument overload, most likely because the layout object we
+/// borrowed from `_items` is not the object the pause menu actually passes.
+/// This version does NOT call native Draw; it logs the captured pointers and
+/// a raw field dump of both candidates so the mismatch becomes readable.
 #[inline(never)]
-unsafe fn try_native_entry(menu: &Menu) -> bool {
-    let draw_ptr = TXN_DRAW.load(Ordering::Relaxed);
-    let layout = VANILLA_LAST.load(Ordering::Relaxed) as Handle;
+unsafe fn try_native_entry(_menu: &Menu) -> bool {
     let field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
-    let label = if menu._roots.is_empty() {
-        ptr::null_mut()
-    } else {
-        menu._roots[0]
-    };
-    if draw_ptr == 0 || layout.is_null() || field.is_null() || label.is_null() {
+    if field.is_null() {
         return false;
     }
-    let draw: unsafe extern "C" fn(
-        Handle,
-        Handle,
-        Handle,
-        u8,
-        *mut f32,
-        u8,
-        u8,
-        u8,
-        u8,
-        Handle,
-    ) -> i32 = std::mem::transmute(draw_ptr);
-    let Some(mut location) = read_value::<[f32; 2]>(field, layout) else {
+    if EVIDENCE_LOGGED.swap(true, Ordering::Relaxed) {
         return false;
-    };
-    let mut target = [
-        VANILLA_X.load(Ordering::Relaxed) as f32,
-        (VANILLA_Y0.load(Ordering::Relaxed) + VANILLA_STEP.load(Ordering::Relaxed) * 6) as f32,
+    }
+    let real = VANILLA_REAL_LAYOUT.load(Ordering::Relaxed);
+    let real_instance = VANILLA_REAL_INSTANCE.load(Ordering::Relaxed);
+    let borrowed = VANILLA_LAST.load(Ordering::Relaxed);
+    trace_line(&format!(
+        "native evidence: realLayout={:#x} realInstance={:#x} borrowed={:#x} draw={:#x}",
+        real,
+        real_instance,
+        borrowed,
+        TXN_DRAW.load(Ordering::Relaxed),
+    ));
+    const OFFSETS: [(&str, usize); 12] = [
+        ("+16", 16),
+        ("+24", 24),
+        ("+32", 32),
+        ("+92", 92),
+        ("+96", 96),
+        ("+162", 162),
+        ("+204", 204),
+        ("+208", 208),
+        ("+212", 212),
+        ("+224", 224),
+        ("+240", 240),
+        ("+284", 284),
     ];
-    let Some(setter) = super::patchlib_field_set_value else {
-        return false;
-    };
-    setter(field, layout, ptr::from_mut(&mut target).cast());
-    let mut scale = 1.0f32;
-    let rc = draw(
-        layout,
-        ptr::null_mut(),
-        label,
-        0,
-        &mut scale,
-        0,
-        0,
-        0,
-        0,
-        ptr::null_mut(),
-    );
-    setter(field, layout, ptr::from_mut(&mut location).cast());
-    if !NATIVE_ENTRY_TRIED.swap(true, Ordering::Relaxed) {
+    for (name, object) in [("real", real), ("borrowed", borrowed)] {
+        if object == 0 {
+            trace_line(&format!("native evidence: {name}=null"));
+            continue;
+        }
+        let object = object as Handle;
+        let mut parts = Vec::with_capacity(OFFSETS.len());
+        for (off_name, off) in OFFSETS {
+            let value = std::ptr::read_volatile(object.add(off as usize) as *const u32);
+            parts.push(format!("{off_name}={value:#010x}"));
+        }
+        let mut location = String::from("location=");
+        if let Some(loc) = read_value::<[f32; 2]>(field, object) {
+            location.push_str(&format!("{:.1},{:.1}", loc[0], loc[1]));
+        } else {
+            location.push_str("<unreadable>");
+        }
         trace_line(&format!(
-            "native entry draw rc={rc} at {:.0},{:.0}",
-            target[0], target[1]
+            "native evidence: {name} {} {}",
+            parts.join(" "),
+            location,
         ));
     }
-    true
+    false
 }
 
 unsafe fn set_mouse_left(value: bool) {
@@ -2993,6 +3009,25 @@ extern "C" fn on_pause_menu_post(instance: Handle, _: *mut Handle, _: Handle, _:
         dump_vanilla_layout();
         draw_menu()
     }
+}
+
+/// Pre hook on the vanilla `GUITransactionButton$$Draw` the pause menu calls.
+/// Read-only and allocation-free: captures the layout pointer the game itself
+/// passes so `try_native_entry` can borrow the exact same object instead of an
+/// element from `_items`, which turned out to be a different (hollow) object.
+extern "C" fn on_txn_draw_pre(
+    instance: Handle,
+    args: *mut Handle,
+    _: *const c_void,
+    _: Handle,
+) -> bool {
+    unsafe {
+        if !args.is_null() {
+            VANILLA_REAL_LAYOUT.store(*args as usize, Ordering::Relaxed);
+        }
+        VANILLA_REAL_INSTANCE.store(instance as usize, Ordering::Relaxed);
+    }
+    false
 }
 
 extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {

@@ -4,6 +4,13 @@
 `python tools/check_versions.py` 校验。破坏性变更遵循 `docs/compatibility.md`
 的冻结规则：ABI 只追加、SDK 只加不删。
 
+## 0.1.165（实验构建，2026-12-01）
+
+- probe：原生"模组设置"条目在 0.1.164（九参 `GUITransactionButton$$Draw`）下仍崩，
+  日志显示调用未返回（`native entry draw rc=` 从未出现）。本轮转为只取证、不调用：
+  预钩该 Draw 抓取游戏亲手传入的 layout 指针，与 `_items` 借用元素对比，
+  并 dump 两者的原始字段（+16…+284）与 Location，用于判定借用对象是否为空壳。
+
 ## 0.1.107（实验构建，2026-12-01）
 
 - 触摸接管：暂停菜单绘制前（prefix）判断这次按下是否落在我们的第 7 行或面板内，
