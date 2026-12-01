@@ -1,15 +1,130 @@
 {
   "version": 2,
   "elements": [
-    { "kind": "panel", "name": "面板底", "x": 0, "y": 0, "w": 100, "h": 100, "locked": true },
-    { "kind": "back", "name": "返回", "text": "返回", "x": 3, "y": 4, "w": 22, "h": 8, "locked": true },
-    { "kind": "text", "name": "标题", "text": "调试法杖", "x": 26, "y": 3, "w": 60, "h": 8, "size": 100, "align": "left" },
-    { "kind": "label", "name": "威力标签", "text": "威力", "x": 5, "y": 15, "w": 40, "h": 7, "size": 90, "align": "left" },
-    { "kind": "slider", "name": "威力滑块", "key": "power", "x": 6, "y": 25, "w": 62, "h": 12 },
-    { "kind": "value", "name": "威力数值", "key": "power", "x": 72, "y": 24, "w": 22, "h": 12, "size": 90, "align": "right" },
-    { "kind": "label", "name": "模式标签", "text": "模式", "x": 5, "y": 42, "w": 40, "h": 7, "size": 90, "align": "left" },
-    { "kind": "enum", "name": "模式切换", "key": "mode", "x": 40, "y": 40, "w": 54, "h": 11 },
-    { "kind": "label", "name": "详细日志标签", "text": "详细日志", "x": 5, "y": 58, "w": 40, "h": 7, "size": 90, "align": "left" },
-    { "kind": "toggle", "name": "详细日志勾选", "key": "verbose", "x": 62, "y": 55, "w": 10, "h": 10 }
+    {
+      "kind": "panel",
+      "name": "面板底",
+      "x": 0,
+      "y": 0,
+      "w": 100,
+      "h": 100,
+      "locked": true
+    },
+    {
+      "kind": "back",
+      "name": "返回",
+      "text": "返回",
+      "x": 2,
+      "y": 3,
+      "w": 18,
+      "h": 9,
+      "locked": true
+    },
+    {
+      "kind": "text",
+      "name": "标题",
+      "text": "调试法杖",
+      "x": 24,
+      "y": 2,
+      "w": 52,
+      "h": 10,
+      "size": 2.9,
+      "align": "center"
+    },
+    {
+      "kind": "rowbg",
+      "name": "威力行底",
+      "x": 3,
+      "y": 16,
+      "w": 94,
+      "h": 12
+    },
+    {
+      "kind": "label",
+      "name": "威力标签",
+      "text": "威力",
+      "x": 6,
+      "y": 18,
+      "w": 24,
+      "h": 8,
+      "size": 2.4,
+      "align": "left"
+    },
+    {
+      "kind": "slider",
+      "name": "威力滑块",
+      "key": "power",
+      "x": 34,
+      "y": 18,
+      "w": 40,
+      "h": 8
+    },
+    {
+      "kind": "value",
+      "name": "威力数值",
+      "key": "power",
+      "x": 78,
+      "y": 18,
+      "w": 16,
+      "h": 8,
+      "size": 2.4,
+      "align": "right"
+    },
+    {
+      "kind": "rowbg",
+      "name": "模式行底",
+      "x": 3,
+      "y": 32,
+      "w": 94,
+      "h": 12
+    },
+    {
+      "kind": "label",
+      "name": "模式标签",
+      "text": "模式",
+      "x": 6,
+      "y": 34,
+      "w": 24,
+      "h": 8,
+      "size": 2.4,
+      "align": "left"
+    },
+    {
+      "kind": "enum",
+      "name": "模式切换",
+      "key": "mode",
+      "x": 42,
+      "y": 33,
+      "w": 52,
+      "h": 10
+    },
+    {
+      "kind": "rowbg",
+      "name": "日志行底",
+      "x": 3,
+      "y": 48,
+      "w": 94,
+      "h": 12
+    },
+    {
+      "kind": "label",
+      "name": "详细日志标签",
+      "text": "详细日志",
+      "x": 6,
+      "y": 50,
+      "w": 30,
+      "h": 8,
+      "size": 2.4,
+      "align": "left"
+    },
+    {
+      "kind": "toggle",
+      "name": "详细日志勾选",
+      "key": "verbose",
+      "x": 86,
+      "y": 49,
+      "w": 8,
+      "h": 10
+    }
   ]
 }

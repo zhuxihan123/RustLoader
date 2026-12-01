@@ -1249,7 +1249,7 @@ unsafe fn draw_layout_page<F, G>(
                     "right" => (rect.x + rect.w, 1.0),
                     _ => (rect.x, 0.0),
                 };
-                if let Some(handle) = text_handle(menu, &el.text) {
+                if let Some(handle) = cached_text(menu, &el.text) {
                     let colour = if el.color.is_empty() {
                         ROW_TEXT
                     } else {
@@ -2520,6 +2520,11 @@ unsafe fn draw_menu() {
             "draw: panel {} {} {} {}",
             panel.x, panel.y, panel.w, panel.h
         ));
+    }
+    if let Some(handle) = cached_text(menu, "模组设置") {
+        // Touch the font texture off screen before any of our own textures, so
+        // the batch always composites text above panel and row backgrounds.
+        text(handle, -1000, -1000, 0.1, 0.0, WHITE);
     }
     paint(menu.panel_tex, panel.x, panel.y, panel.w, panel.h);
     let screen = menu.ui.screen.unwrap_or(Screen::Mods);
