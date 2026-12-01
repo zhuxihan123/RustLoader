@@ -5,6 +5,8 @@
       "key": "mode",
       "label": "模式",
       "type": "enum",
+      "width": 60,
+      "width": 60,
       "default": "normal",
       "options": [
         {
@@ -28,6 +30,8 @@
       "key": "shiny",
       "label": "发光",
       "type": "bool",
+      "width": 40,
+      "width": 40,
       "default": true,
       "control": [
         "switch"

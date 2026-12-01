@@ -282,6 +282,8 @@ struct Menu {
     track_tex: Handle,
     fill_tex: Handle,
     dim_tex: Handle,
+    slide_tex: Handle,
+    thumb_tex: Handle,
     mods: Vec<ModEntry>,
     ui: Ui,
     texts: std::collections::HashMap<String, (Handle, Handle)>,
@@ -654,6 +656,59 @@ unsafe fn rooted_string(text: &str) -> Option<(Handle, Handle)> {
     Some((value, kept))
 }
 
+const SLIDE_BG: Rgba = Rgba {
+    r: 16,
+    g: 20,
+    b: 34,
+    a: 255,
+};
+const SLIDE_EDGE: Rgba = Rgba {
+    r: 62,
+    g: 76,
+    b: 116,
+    a: 255,
+};
+const THUMB_BG: Rgba = Rgba {
+    r: 206,
+    g: 213,
+    b: 228,
+    a: 255,
+};
+const THUMB_EDGE: Rgba = Rgba {
+    r: 128,
+    g: 140,
+    b: 168,
+    a: 255,
+};
+const THUMB_LINE: Rgba = Rgba {
+    r: 96,
+    g: 106,
+    b: 130,
+    a: 255,
+};
+
+/// A light grip with two dark vertical lines, matching the vanilla slider.
+fn thumb_pixels() -> Vec<u8> {
+    let (w, h) = (22_usize, 30_usize);
+    let mut pixels = rounded_pixels(w, h, THUMB_BG, THUMB_EDGE);
+    for x in [8_usize, 13] {
+        for y in 9..h - 9 {
+            for dx in 0..2 {
+                let px = x + dx;
+                if px >= w {
+                    continue;
+                }
+                let i = (y * w + px) * 4;
+                pixels[i] = THUMB_LINE.r;
+                pixels[i + 1] = THUMB_LINE.g;
+                pixels[i + 2] = THUMB_LINE.b;
+                pixels[i + 3] = THUMB_LINE.a;
+            }
+        }
+    }
+    pixels
+}
+
 fn rounded_pixels(w: usize, h: usize, fill: Rgba, edge: Rgba) -> Vec<u8> {
     let mut px = vec![0u8; w * h * 4];
     if w < 4 || h < 4 {
@@ -774,6 +829,7 @@ struct Row {
     kind: RowKind,
     value: crate::config::Value,
     controls: Vec<crate::config::Control>,
+    width: i32,
 }
 
 #[derive(Clone)]
@@ -958,6 +1014,7 @@ fn config_mods(logs_dir: *const c_char) -> Vec<ModEntry> {
                 kind,
                 value,
                 controls: decl.controls.clone(),
+                width: decl.width.clamp(20, 100) as i32,
             });
         }
         mods.push(ModEntry { pkg, dir, rows });
@@ -1039,13 +1096,39 @@ fn row_height(panel: Rect) -> i32 {
     (panel.h / 9).clamp(38, 56)
 }
 
-fn slider_track(content: Rect, row_h: i32) -> Rect {
+fn slider_track(row: Rect, row_h: i32) -> Rect {
     Rect {
-        x: content.x + 14,
-        y: content.y + row_h / 2 - 2,
-        w: content.w - 28,
+        x: row.x + 14,
+        y: row.y + row_h / 2 - 2,
+        w: row.w - 28,
         h: 5,
     }
+}
+
+/// Flows the settings of a mod into the content area. A row that declares a
+/// width below 100% can share its line with the next one, which is how authors
+/// get their own layout instead of one column of full-width rows.
+fn row_rects(rows: &[Row], content: Rect, row_h: i32, scroll: f32) -> Vec<Rect> {
+    let mut rects = Vec::with_capacity(rows.len());
+    let mut x = content.x;
+    let mut y = content.y - scroll as i32;
+    for row in rows {
+        let mut w = content.w * row.width.clamp(20, 100) / 100;
+        if w > content.w {
+            w = content.w;
+        }
+        let min = content.w.min(160);
+        if w < min {
+            w = min;
+        }
+        if x + w > content.x + content.w && x > content.x {
+            x = content.x;
+            y += row_h;
+        }
+        rects.push(Rect { x, y, w, h: row_h });
+        x += w;
+    }
+    rects
 }
 
 fn scroll_thumb(panel: Rect, content_h: i32, view_h: i32, scroll: f32) -> (Rect, Rect) {
@@ -1180,9 +1263,17 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let dim_tex = create_tex(1, 1, 4, dim_pixel.as_mut_ptr(), dim_pixel.len());
     let mut icon = icon_pixels();
     let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
+    // The slider is drawn the way vanilla draws it: a dark rounded groove with a
+    // light grip that has two dark lines on it.
+    let mut slide = rounded_pixels(64, 14, SLIDE_BG, SLIDE_EDGE);
+    let slide_tex = create_tex(64, 14, 4, slide.as_mut_ptr(), slide.len());
+    let mut thumb = thumb_pixels();
+    let thumb_tex = create_tex(22, 30, 4, thumb.as_mut_ptr(), thumb.len());
 
     let mut rooted = 0;
-    for texture in [panel_tex, track_tex, fill_tex, dim_tex, icon_tex] {
+    for texture in [
+        panel_tex, track_tex, fill_tex, dim_tex, icon_tex, slide_tex, thumb_tex,
+    ] {
         if texture.is_null() {
             continue;
         }
@@ -1194,7 +1285,13 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         }
     }
     trace(&format!("menu: rooted {rooted} textures"));
-    if panel_tex.is_null() || track_tex.is_null() || fill_tex.is_null() || dim_tex.is_null() {
+    if panel_tex.is_null()
+        || track_tex.is_null()
+        || fill_tex.is_null()
+        || dim_tex.is_null()
+        || slide_tex.is_null()
+        || thumb_tex.is_null()
+    {
         trace("menu: could not create the panel textures");
         return None;
     }
@@ -1217,6 +1314,8 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         track_tex,
         fill_tex,
         dim_tex,
+        slide_tex,
+        thumb_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
         screen_h: screen_h.unwrap_or(Slot::Missing),
         mouse_x: mouse_x.unwrap_or(Slot::Missing),
@@ -1530,17 +1629,15 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
         Screen::Detail(entry_index) => {
             let entry = menu.mods.get(entry_index)?;
             let row = entry.rows.get(index)?;
-            let row_y = content.y + index as i32 * row_h - scroll as i32;
+            let rect = *row_rects(&entry.rows, content, row_h, scroll).get(index)?;
+            let row_y = rect.y;
             let value = Rect {
-                x: content.x + content.w * 45 / 100,
+                x: rect.x + rect.w * 45 / 100,
                 y: row_y,
-                w: content.w * 55 / 100 - 20,
+                w: rect.w * 55 / 100 - 20,
                 h: row_h,
             };
-            let track = Rect {
-                y: row_y + row_h - 12,
-                ..slider_track(content, row_h)
-            };
+            let track = slider_track(rect, row_h);
             match row.kind {
                 RowKind::Bool => Some(Hit::Toggle(index)),
                 RowKind::Enum(_) => {
@@ -1600,14 +1697,21 @@ unsafe fn apply_slider(menu: &mut Menu, index: usize, x: i32) {
     };
     let panel = panel_rect(width, height);
     let content = content_rect(panel);
-    let track = slider_track(content, row_height(panel));
-    let fraction = ((x - track.x) as f32 / track.w.max(1) as f32).clamp(0.0, 1.0);
+    let row_h = row_height(panel);
     let Some(Screen::Detail(entry_index)) = menu.ui.screen else {
         return;
     };
     let Some(entry) = menu.mods.get_mut(entry_index) else {
         return;
     };
+    let Some(rect) = row_rects(&entry.rows, content, row_h, menu.ui.scroll)
+        .get(index)
+        .copied()
+    else {
+        return;
+    };
+    let track = slider_track(rect, row_h);
+    let fraction = ((x - track.x) as f32 / track.w.max(1) as f32).clamp(0.0, 1.0);
     let Some(row) = entry.rows.get_mut(index) else {
         return;
     };
@@ -2212,24 +2316,31 @@ unsafe fn draw_menu() {
                 })
                 .unwrap_or_default();
             trace_line(&format!("detail: rows built n={}", rows.len()));
-            let mut y = content.y - scroll as i32;
+            let rects = row_rects(
+                menu.mods
+                    .get(index)
+                    .map(|entry| entry.rows.as_slice())
+                    .unwrap_or(&[]),
+                content,
+                row_h,
+                scroll,
+            );
             for (row_index, (label, shown, kind, fraction, mask)) in rows.iter().enumerate() {
-                trace_line(&format!("detail: row {} y={}", row_index, y));
-                if (y + row_h) < content.y {
-                    y += row_h;
+                let Some(rect) = rects.get(row_index).copied() else {
+                    continue;
+                };
+                let y = rect.y;
+                if (y + row_h) < content.y || y > content.y + content.h {
                     continue;
                 }
-                if y > content.y + content.h {
-                    break;
-                }
-                let row_tex = ensure_row_tex(menu.create_tex, content.w, row_h - 6);
+                let row_tex = ensure_row_tex(menu.create_tex, rect.w, row_h - 6);
                 if !row_tex.is_null() {
-                    paint(row_tex, content.x, y, content.w, row_h - 6);
+                    paint(row_tex, rect.x, y, rect.w, row_h - 6);
                 }
                 if let Some(handle) = text_handle(menu, label) {
-                    text(handle, content.x + 16, y + (row_h - 6) / 2, 1.0, 0.0, WHITE);
+                    text(handle, rect.x + 16, y + (row_h - 6) / 2, 1.0, 0.0, WHITE);
                 }
-                let right = content.x + content.w - 20;
+                let right = rect.x + rect.w - 20;
                 match kind {
                     RowKind::Bool => {
                         let size = 22;
@@ -2279,18 +2390,12 @@ unsafe fn draw_menu() {
                             }
                         }
                         if mask & MASK_SLIDER != 0 {
-                            let track = slider_track(content, row_h);
-                            let track_y = y + (track.y - content.y);
-                            paint(menu.track_tex, track.x, track_y, track.w, track.h);
-                            let filled = (track.w as f32 * fraction) as i32;
-                            paint(menu.fill_tex, track.x, track_y, filled.max(2), track.h);
-                            paint(
-                                menu.fill_tex,
-                                track.x + filled.max(2) - 4,
-                                track_y - 4,
-                                8,
-                                track.h + 8,
-                            );
+                            let track = slider_track(rect, row_h);
+                            let track_y = track.y;
+                            paint(menu.slide_tex, track.x, track_y - 2, track.w, track.h + 4);
+                            let travel = (track.w - 22).max(1);
+                            let thumb_x = track.x + (travel as f32 * fraction) as i32;
+                            paint(menu.thumb_tex, thumb_x, track_y - 13, 22, 30);
                         }
                     }
                     RowKind::Enum(_) => {
@@ -2312,7 +2417,6 @@ unsafe fn draw_menu() {
                         }
                     }
                 }
-                y += row_h;
             }
         }
     }

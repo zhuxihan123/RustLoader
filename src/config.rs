@@ -75,6 +75,9 @@ pub struct SettingDecl {
     /// Widgets the author asked for, in display order. Empty means "use the
     /// defaults for this kind".
     pub controls: Vec<Control>,
+    /// Line width in percent of the settings area (20..=100). Rows narrower than
+    /// 100% flow next to each other, which gives authors their own layout.
+    pub width: i64,
 }
 
 /// A widget a mod author can request for a setting.
@@ -199,6 +202,7 @@ struct RawSetting {
     #[serde(rename = "type")]
     kind: Option<String>,
     control: Option<serde_json::Value>,
+    width: Option<i64>,
     default: Option<serde_json::Value>,
     min: Option<i64>,
     max: Option<i64>,
@@ -513,11 +517,24 @@ pub fn parse_schema(bytes: &[u8]) -> Result<Schema, Vec<Diagnostic>> {
                 Control::default_for(&kind)
             }
         };
+        let width = match raw_setting.width {
+            Some(width) if (20..=100).contains(&width) => width,
+            Some(width) => {
+                diagnostics.push(Diagnostic::item(
+                    &key,
+                    code::OUT_OF_RANGE,
+                    format!("width must be 20..=100 percent, got {width}"),
+                ));
+                100
+            }
+            None => 100,
+        };
         decls.push(SettingDecl {
             key,
             label,
             kind,
             controls,
+            width,
         });
     }
 
