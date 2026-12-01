@@ -657,33 +657,33 @@ unsafe fn rooted_string(text: &str) -> Option<(Handle, Handle)> {
 }
 
 const SLIDE_BG: Rgba = Rgba {
-    r: 16,
-    g: 20,
-    b: 34,
+    r: 45,
+    g: 51,
+    b: 63,
     a: 255,
 };
 const SLIDE_EDGE: Rgba = Rgba {
-    r: 62,
-    g: 76,
-    b: 116,
+    r: 9,
+    g: 13,
+    b: 22,
     a: 255,
 };
 const THUMB_BG: Rgba = Rgba {
-    r: 206,
-    g: 213,
-    b: 228,
+    r: 190,
+    g: 217,
+    b: 225,
     a: 255,
 };
 const THUMB_EDGE: Rgba = Rgba {
-    r: 128,
-    g: 140,
-    b: 168,
+    r: 22,
+    g: 35,
+    b: 55,
     a: 255,
 };
 const THUMB_LINE: Rgba = Rgba {
-    r: 96,
-    g: 106,
-    b: 130,
+    r: 132,
+    g: 166,
+    b: 186,
     a: 255,
 };
 
@@ -919,6 +919,9 @@ struct ModEntry {
     pkg: String,
     dir: std::path::PathBuf,
     rows: Vec<Row>,
+    /// Author layout from `layout.json`; when present the detail page draws it
+    /// verbatim instead of the built-in row stack.
+    layout: Option<crate::layout::Layout>,
 }
 
 impl ModEntry {
@@ -1024,7 +1027,12 @@ fn config_mods(logs_dir: *const c_char) -> Vec<ModEntry> {
                 rect: decl.rect,
             });
         }
-        mods.push(ModEntry { pkg, dir, rows });
+        mods.push(ModEntry {
+            pkg,
+            dir: dir.clone(),
+            rows,
+            layout: crate::layout::load(&dir),
+        });
     }
     mods
 }
@@ -1103,13 +1111,19 @@ fn row_height(panel: Rect) -> i32 {
     (panel.h / 9).clamp(38, 56)
 }
 
-fn slider_track(row: Rect, row_h: i32) -> Rect {
+fn slider_track(row: Rect, row_h: i32, stepper: bool) -> Rect {
+    let right = row.x + row.w - if stepper { 150 } else { 20 };
+    let width = (row.w * 36 / 100).min((right - row.x - row.w / 2).max(1));
     Rect {
-        x: row.x + 14,
-        y: row.y + row_h / 2 - 2,
-        w: row.w - 28,
-        h: 5,
+        x: right - width,
+        y: row.y + (row_h - 6) / 2 - 1,
+        w: width,
+        h: 2,
     }
+}
+
+fn slider_grip(row_h: i32, track: Rect) -> i32 {
+    (row_h * 2 / 5).clamp(10, 24).min(track.w)
 }
 
 /// Flows the settings of a mod into the content area. A row that declares a
@@ -1147,6 +1161,246 @@ fn row_rects(rows: &[Row], content: Rect, row_h: i32, scroll: f32) -> Vec<Rect> 
         x += w;
     }
     rects
+}
+
+/// Maps an author layout element (percent of the panel) to screen pixels.
+fn layout_rect(panel: Rect, el: &crate::layout::El) -> Rect {
+    let sx = |pct: f32| (panel.w as f32 * pct / 100.0).round() as i32;
+    let sy = |pct: f32| (panel.h as f32 * pct / 100.0).round() as i32;
+    Rect {
+        x: panel.x + sx(el.x),
+        y: panel.y + sy(el.y),
+        w: sx(el.w).max(1),
+        h: sy(el.h).max(1),
+    }
+}
+
+/// The layout element bound to `key`, if the author used one.
+fn layout_element<'a>(
+    layout: &'a crate::layout::Layout,
+    key: &str,
+    kind: &str,
+) -> Option<&'a crate::layout::El> {
+    layout
+        .elements
+        .iter()
+        .find(|el| !el.key.is_empty() && el.key == key && el.kind == kind)
+}
+
+/// Draws the author layout of one mod. Colours are baked into the shared
+/// textures already used by the built-in rows, so this stays allocation free.
+unsafe fn draw_layout_page<F, G>(
+    menu: &mut Menu,
+    entry_index: usize,
+    panel: Rect,
+    paint: &F,
+    text: &G,
+) where
+    F: Fn(Handle, i32, i32, i32, i32),
+    G: Fn(Handle, i32, i32, f32, f32, Rgba),
+{
+    let Some(layout) = menu
+        .mods
+        .get(entry_index)
+        .and_then(|entry| entry.layout.clone())
+    else {
+        return;
+    };
+    let rows: Vec<(String, String, RowKind, f32)> = menu
+        .mods
+        .get(entry_index)
+        .map(|entry| {
+            entry
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.key.clone(),
+                        row.shown(),
+                        row.kind.clone(),
+                        row.fraction(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for el in &layout.elements {
+        let rect = layout_rect(panel, el);
+        match el.kind.as_str() {
+            "panel" | "rowbg" => {
+                let tex = ensure_row_tex(menu.create_tex, rect.w.max(4), rect.h.max(4));
+                if !tex.is_null() {
+                    paint(tex, rect.x, rect.y, rect.w, rect.h);
+                }
+            }
+            // The back button is part of the game's own chrome: it is always
+            // drawn at the top-left of the panel, so a layout never repeats it.
+            "back" => {}
+            "text" | "label" | "value" => {
+                if el.text.is_empty() {
+                    continue;
+                }
+                let scale = (el.size / 100.0 * panel.h as f32 / 20.0).clamp(0.6, 3.0);
+                let (x, anchor) = match el.align.as_str() {
+                    "center" => (rect.x + rect.w / 2, 0.5),
+                    "right" => (rect.x + rect.w, 1.0),
+                    _ => (rect.x, 0.0),
+                };
+                if let Some(handle) = text_handle(menu, &el.text) {
+                    let colour = if el.color.is_empty() {
+                        ROW_TEXT
+                    } else {
+                        ROW_TEXT
+                    };
+                    text(handle, x, rect.y + rect.h / 2 - 10, scale, anchor, colour);
+                }
+            }
+            "stepper" => {
+                if let Some(handle) = cached_text(menu, &el.text) {
+                    let scale = (el.size / 100.0 * panel.h as f32 / 20.0).clamp(0.6, 2.5);
+                    text(
+                        handle,
+                        rect.x + rect.w / 4,
+                        rect.y + rect.h / 2 - 10,
+                        scale,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+                if let Some(handle) = cached_text(menu, "−") {
+                    text(
+                        handle,
+                        rect.x + rect.w / 4,
+                        rect.y + rect.h / 2 - 10,
+                        1.0,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+                if let Some(handle) = cached_text(menu, "+") {
+                    text(
+                        handle,
+                        rect.x + rect.w * 3 / 4,
+                        rect.y + rect.h / 2 - 10,
+                        1.0,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+            }
+            "toggle" => {
+                let size = rect.h.min(rect.w);
+                let box_x = rect.x + (rect.w - size) / 2;
+                paint(menu.track_tex, box_x, rect.y, size, size);
+                if let Some((_, shown, _, _)) = rows.iter().find(|row| row.0 == el.key) {
+                    if shown == "开" {
+                        paint(
+                            menu.fill_tex,
+                            box_x + 4,
+                            rect.y + 4,
+                            (size - 8).max(1),
+                            (size - 8).max(1),
+                        );
+                    }
+                }
+            }
+            "enum" => {
+                let label = rows
+                    .iter()
+                    .find(|row| row.0 == el.key)
+                    .map(|row| row.1.clone())
+                    .unwrap_or_else(|| el.text.clone());
+                if let Some(handle) = text_handle(menu, &label) {
+                    text(
+                        handle,
+                        rect.x + rect.w / 2,
+                        rect.y + rect.h / 2 - 10,
+                        1.0,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+                if let Some(handle) = cached_text(menu, "<") {
+                    text(
+                        handle,
+                        rect.x + 10,
+                        rect.y + rect.h / 2 - 10,
+                        1.1,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+                if let Some(handle) = cached_text(menu, ">") {
+                    text(
+                        handle,
+                        rect.x + rect.w - 10,
+                        rect.y + rect.h / 2 - 10,
+                        1.1,
+                        0.5,
+                        ROW_TEXT,
+                    );
+                }
+            }
+            "slider" => {
+                let Some((_, _, _, fraction)) = rows.iter().find(|row| row.0 == el.key) else {
+                    continue;
+                };
+                let groove = (rect.h / 3).clamp(8, 18);
+                let grip_w = ((rect.h as f32) * 0.4).clamp(10.0, 24.0) as i32;
+                let grip_h = (grip_w * 4 / 3).min(rect.h.max(12));
+                let cy = rect.y + rect.h / 2;
+                paint(menu.slide_tex, rect.x, cy - groove / 2, rect.w, groove);
+                let travel = (rect.w - grip_w).max(1);
+                let thumb_x = rect.x + (travel as f32 * fraction.clamp(0.0, 1.0)) as i32;
+                paint(menu.thumb_tex, thumb_x, cy - grip_h / 2, grip_w, grip_h);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Hit test for author layouts: returns the row index of the element under the
+/// finger and the kind of interaction it drives.
+unsafe fn layout_hit(menu: &Menu, entry_index: usize, x: i32, y: i32) -> Option<(usize, char)> {
+    let width = read_slot_i32(menu.screen_w)?;
+    let height = read_slot_i32(menu.screen_h)?;
+    let panel = panel_rect(width, height);
+    let entry = menu.mods.get(entry_index)?;
+    let layout = entry.layout.as_ref()?;
+    for el in &layout.elements {
+        if el.key.is_empty() {
+            continue;
+        }
+        let rect = layout_rect(panel, el);
+        if !rect.contains(x, y) {
+            continue;
+        }
+        let Some(index) = entry.rows.iter().position(|row| row.key == el.key) else {
+            continue;
+        };
+        let half = rect.x + rect.w / 2;
+        let code = match el.kind.as_str() {
+            "slider" => 's',
+            "stepper" => {
+                if x < half {
+                    'm'
+                } else {
+                    'p'
+                }
+            }
+            "toggle" => 't',
+            "enum" => {
+                if x < half {
+                    '['
+                } else {
+                    ']'
+                }
+            }
+            _ => continue,
+        };
+        return Some((index, code));
+    }
+    None
 }
 
 fn scroll_thumb(panel: Rect, content_h: i32, view_h: i32, scroll: f32) -> (Rect, Rect) {
@@ -1647,6 +1901,17 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
     match menu.ui.screen.unwrap_or(Screen::Mods) {
         Screen::Mods => (index < menu.mods.len()).then_some(Hit::ModRow(index)),
         Screen::Detail(entry_index) => {
+            if let Some((index, code)) = layout_hit(menu, entry_index, x, y) {
+                return match code {
+                    's' => Some(Hit::Slider(index)),
+                    'm' => Some(Hit::Step(index, -1)),
+                    'p' => Some(Hit::Step(index, 1)),
+                    't' => Some(Hit::Toggle(index)),
+                    '[' => Some(Hit::Cycle(index, -1)),
+                    ']' => Some(Hit::Cycle(index, 1)),
+                    _ => None,
+                };
+            }
             let entry = menu.mods.get(entry_index)?;
             let row = entry.rows.get(index)?;
             let rect = *row_rects(&entry.rows, content, row_h, scroll).get(index)?;
@@ -1657,7 +1922,7 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
                 w: rect.w * 55 / 100 - 20,
                 h: row_h,
             };
-            let track = slider_track(rect, row_h);
+            let track = slider_track(rect, row_h, row.has(crate::config::Control::Stepper));
             match row.kind {
                 RowKind::Bool => Some(Hit::Toggle(index)),
                 RowKind::Enum(_) => {
@@ -1685,19 +1950,19 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
                     // grow the slider's touch band while keeping the thin visual.
                     let slider_zone = Rect {
                         x: track.x,
-                        y: row_y + row_h / 2 - 10,
+                        y: row_y,
                         w: track.w,
-                        h: 20,
+                        h: row_h - 6,
                     };
                     use crate::config::Control;
                     if row.has(Control::Stepper) && minus.contains(x, y) {
                         Some(Hit::Step(index, -1))
                     } else if row.has(Control::Stepper) && plus.contains(x, y) {
                         Some(Hit::Step(index, 1))
-                    } else if row.has(Control::Keypad) && value.contains(x, y) {
-                        Some(Hit::Value(index))
                     } else if row.has(Control::Slider) && slider_zone.contains(x, y) {
                         Some(Hit::Slider(index))
+                    } else if row.has(Control::Keypad) && value.contains(x, y) {
+                        Some(Hit::Value(index))
                     } else {
                         None
                     }
@@ -1721,20 +1986,57 @@ unsafe fn apply_slider(menu: &mut Menu, index: usize, x: i32) {
     let Some(Screen::Detail(entry_index)) = menu.ui.screen else {
         return;
     };
+    let key = menu
+        .mods
+        .get(entry_index)
+        .and_then(|entry| entry.rows.get(index))
+        .map(|row| row.key.clone());
+    let stepper = menu
+        .mods
+        .get(entry_index)
+        .and_then(|entry| entry.rows.get(index))
+        .map(|row| row.has(crate::config::Control::Stepper))
+        .unwrap_or(false);
+    let author_rect = {
+        let layout = menu
+            .mods
+            .get(entry_index)
+            .and_then(|entry| entry.layout.as_ref());
+        match (key.as_deref(), layout) {
+            (Some(key), Some(layout)) => {
+                layout_element(layout, key, "slider").map(|el| layout_rect(panel, el))
+            }
+            _ => None,
+        }
+    };
     let Some(entry) = menu.mods.get_mut(entry_index) else {
         return;
     };
-    let Some(rect) = row_rects(&entry.rows, content, row_h, menu.ui.scroll)
-        .get(index)
-        .copied()
-    else {
-        return;
+    let rect = match author_rect {
+        Some(rect) => rect,
+        None => {
+            let Some(rect) = row_rects(&entry.rows, content, row_h, menu.ui.scroll)
+                .get(index)
+                .copied()
+            else {
+                return;
+            };
+            rect
+        }
     };
-    let track = slider_track(rect, row_h);
-    let fraction = ((x - track.x) as f32 / track.w.max(1) as f32).clamp(0.0, 1.0);
     let Some(row) = entry.rows.get_mut(index) else {
         return;
     };
+    let (track, grip) = match author_rect {
+        Some(rect) => (rect, ((rect.h as f32 * 0.4) as i32).clamp(10, 24)),
+        None => {
+            let track = slider_track(rect, row_h, stepper);
+            let grip = slider_grip(row_h, track);
+            (track, grip)
+        }
+    };
+    let fraction =
+        ((x - track.x - grip / 2) as f32 / (track.w - grip).max(1) as f32).clamp(0.0, 1.0);
     if let Some((min, max, _)) = row.range() {
         row.set_int(min + ((max - min) as f32 * fraction) as i64);
     }
@@ -2199,7 +2501,20 @@ unsafe fn draw_menu() {
             .map(|entry| entry.name())
             .unwrap_or_default(),
     };
-    let heading = cached_text(menu, &heading);
+    let author_layout = match screen {
+        Screen::Detail(index) => menu
+            .mods
+            .get(index)
+            .map(|entry| entry.layout.is_some())
+            .unwrap_or(false),
+        Screen::Mods => false,
+    };
+    // A layout carries its own headings; drawing ours too would double the text.
+    let heading = if author_layout {
+        None
+    } else {
+        cached_text(menu, &heading)
+    };
     let back_area = back_rect(panel);
     let back_text = text_handle(
         menu,
@@ -2236,13 +2551,15 @@ unsafe fn draw_menu() {
             ROW_TEXT,
         );
     }
-    paint(
-        menu.track_tex,
-        panel.x + 12,
-        panel.y + panel.h / 10 - 6,
-        panel.w - 24,
-        2,
-    );
+    if !author_layout {
+        paint(
+            menu.track_tex,
+            panel.x + 12,
+            panel.y + panel.h / 10 - 6,
+            panel.w - 24,
+            2,
+        );
+    }
 
     let content = content_rect(panel);
     let row_h = row_height(panel);
@@ -2345,7 +2662,18 @@ unsafe fn draw_menu() {
                 row_h,
                 scroll,
             );
+            let layout_mode = menu
+                .mods
+                .get(index)
+                .map(|entry| entry.layout.is_some())
+                .unwrap_or(false);
+            if layout_mode {
+                draw_layout_page(menu, index, panel, &paint, &text);
+            }
             for (row_index, (label, shown, kind, fraction, mask)) in rows.iter().enumerate() {
+                if layout_mode {
+                    break;
+                }
                 let Some(rect) = rects.get(row_index).copied() else {
                     continue;
                 };
@@ -2375,7 +2703,11 @@ unsafe fn draw_menu() {
                         if let Some(handle) = cached_text(menu, shown) {
                             text(
                                 handle,
-                                right - 52,
+                                if mask & MASK_SLIDER != 0 && mask & MASK_STEPPER == 0 {
+                                    slider_track(rect, row_h, false).x - 12
+                                } else {
+                                    right - 52
+                                },
                                 y + (row_h - 6) / 2,
                                 1.0,
                                 1.0,
@@ -2410,10 +2742,10 @@ unsafe fn draw_menu() {
                             }
                         }
                         if mask & MASK_SLIDER != 0 {
-                            let track = slider_track(rect, row_h);
-                            let groove = (row_h / 4).clamp(12, 22);
-                            let grip_h = groove * 13 / 10;
-                            let grip_w = (groove * 7 / 10).max(10);
+                            let track = slider_track(rect, row_h, mask & MASK_STEPPER != 0);
+                            let groove = (row_h / 3).clamp(8, 18);
+                            let grip_w = slider_grip(row_h, track);
+                            let grip_h = (grip_w * 4 / 3).min(row_h - 8);
                             let cy = track.y + track.h / 2;
                             paint(menu.slide_tex, track.x, cy - groove / 2, track.w, groove);
                             let travel = (track.w - grip_w).max(1);
