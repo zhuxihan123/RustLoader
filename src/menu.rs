@@ -1,20 +1,18 @@
-//! Passive observation for the in-game settings menu work.
+//! In-game mod settings menu: the 「模组设置」 entry in the pause menu and the
+//! settings panel it opens (mod list + per-mod detail page), plus the touch /
+//! scroll / slider / switch / enum controls, layout rendering, and the IME
+//! input path.
 //!
-//! The probe installs *pre/post* hooks that only read state and append a line to
-//! `probe.log`; it never modifies touch state, never skips the original call, and
-//! never calls `Open`/`Close` itself.
+//! The entry borrows the vanilla `GUITransactionButton` draw (native style) via
+//! `try_native_entry`, and falls back to self-drawn textures when the native
+//! path is unavailable. All managed objects are GC-rooted and created lazily on
+//! the first real draw, because the `GraphicsDevice` does not exist during mod
+//! load and is replaced when a world unloads.
 //!
-//! Round two answers what round one could not:
-//! * `Main.ingameOptionsWindow` is a static *property*, not a field, so the
-//!   previous field read returned -1. The probe now invokes
-//!   `get_ingameOptionsWindow()`.
-//! * `CursorManager` / `GUISettings*` live in the global namespace, not under
-//!   `Terraria.`, so the type lookup falls back to an empty namespace.
-//! * `DrawInterface_11_IngameOptionsMenu` runs every frame; it is only logged
-//!   while the menu is actually open.
-//!
-//! Contract: `handoff/declarative/27-gpt-contract.md` (passive probe first round).
-//! Remove or feature-gate this module once the wiring is settled.
+//! Wiring is installed once per process by [`install_once`], which also resolves
+//! the touch and IME native method pointers. Every lookup is checked; if
+//! anything is missing the entry is skipped and the reason is written to
+//! `rustloader.log`.
 
 use super::*;
 use std::{
@@ -215,6 +213,8 @@ static MENU_READ_LOGGED: AtomicBool = AtomicBool::new(false);
 static LOGS_DIR: AtomicUsize = AtomicUsize::new(0);
 static ROW_TEX: AtomicUsize = AtomicUsize::new(0);
 static ROW_TEX_SIZE: AtomicU64 = AtomicU64::new(0);
+static WORKSHOP_MENU: Mutex<Option<Menu>> = Mutex::new(None);
+static WORKSHOP_OPEN: AtomicBool = AtomicBool::new(false);
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 /// `Terraria.Main.get_gameMenu()`: set while no world is loaded. Textures and
 /// the sprite batch belong to the world's graphics state, so everything we
@@ -242,10 +242,7 @@ static PENDING_IME: AtomicI32 = AtomicI32::new(-1);
 static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
 /// Vanilla pause-menu row grid, read from `GUIContollerTransactionButtonList._items`.
 /// `x`/`y0` are offsets from the screen centre; `step` is the row pitch.
-static FRAME_FRESH: AtomicBool = AtomicBool::new(false);
 static HELD_FRAMES: AtomicUsize = AtomicUsize::new(0);
-static ACTION_FRAME: AtomicU64 = AtomicU64::new(0);
-static ACTION_XY: AtomicI64 = AtomicI64::new(i64::MIN);
 static VANILLA_X: AtomicI32 = AtomicI32::new(i32::MIN);
 static VANILLA_Y0: AtomicI32 = AtomicI32::new(i32::MIN);
 static VANILLA_STEP: AtomicI32 = AtomicI32::new(0);
@@ -267,7 +264,6 @@ static VANILLA_LAST: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_REAL_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 /// The hook's instance parameter for the same call, kept for comparison.
 static VANILLA_REAL_INSTANCE: AtomicUsize = AtomicUsize::new(0);
-static EVIDENCE_LOGGED: AtomicBool = AtomicBool::new(false);
 /// `*(SettingsPauseMenu_Layout_TypeInfo + 184)` static-fields pointer, then the
 /// singleton instance the pause menu reads its button layouts from. The pause
 /// menu draws every button with a sub-object of this singleton (IDA:
@@ -294,7 +290,19 @@ static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 unsafe impl Send for Menu {}
 unsafe impl Sync for Menu {}
 
+#[derive(Clone, Copy)]
+struct WorkshopLayout {
+    instance: Handle,
+    settings: Handle,
+    rows: [Handle; 6],
+    labels: [Handle; 7],
+    _roots: [Handle; 7],
+}
+
 struct Menu {
+    workshop_layout: Option<WorkshopLayout>,
+    workshop_mods: Option<Vec<String>>,
+    workshop_page: usize,
     batch: Handle,
     draw_rect: DrawRect,
     draw_text: DrawText,
@@ -306,10 +314,8 @@ struct Menu {
     mouse_x: Slot,
     mouse_y: Slot,
     mouse_left: Slot,
-    mouse_left_release: Slot,
     track_tex: Handle,
     fill_tex: Handle,
-    dim_tex: Handle,
     slide_tex: Handle,
     thumb_tex: Handle,
     mods: Vec<ModEntry>,
@@ -398,14 +404,19 @@ unsafe fn current_touch() -> Option<(i32, i32, bool)> {
     if manager.is_null() {
         return None;
     }
-    let count: unsafe extern "C" fn(Handle) -> i32 = std::mem::transmute(num);
-    let at: unsafe extern "C" fn(Handle, i32) -> Handle = std::mem::transmute(get);
+    let count: unsafe extern "C" fn(Handle) -> i32 =
+        std::mem::transmute::<*const c_void, unsafe extern "C" fn(Handle) -> i32>(num);
+    let at: unsafe extern "C" fn(Handle, i32) -> Handle =
+        std::mem::transmute::<*const c_void, unsafe extern "C" fn(Handle, i32) -> Handle>(get);
     let adjust: Option<unsafe extern "C" fn(V2) -> V2> = {
         let raw = ADJUST_SCREEN_METHOD.load(Ordering::Relaxed) as *const c_void;
         if raw.is_null() {
             None
         } else {
-            Some(std::mem::transmute(raw))
+            Some(std::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(V2) -> V2,
+            >(raw))
         }
     };
     let total = count(manager);
@@ -1279,12 +1290,7 @@ unsafe fn draw_layout_page<F, G>(
                     _ => (rect.x, 0.0),
                 };
                 if let Some(handle) = cached_text(menu, &el.text) {
-                    let colour = if el.color.is_empty() {
-                        ROW_TEXT
-                    } else {
-                        ROW_TEXT
-                    };
-                    text(handle, x, rect.y + rect.h / 2 - 10, scale, anchor, colour);
+                    text(handle, x, rect.y + rect.h / 2 - 10, scale, anchor, ROW_TEXT);
                 }
             }
             "stepper" => {
@@ -1578,7 +1584,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mouse_x = read_slot(main, "mouseX", &trace);
     let mouse_y = read_slot(main, "mouseY", &trace);
     let mouse_left = read_slot(main, "mouseLeft", &trace);
-    let mouse_left_release = read_slot(main, "mouseLeftRelease", &trace);
     trace(&format!(
         "menu slots: batch={} screen={:?}/{:?} mouse={:?}/{:?}/{:?}",
         !batch_field.is_null(),
@@ -1618,7 +1623,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mut fill_pixel = [ACCENT.r, ACCENT.g, ACCENT.b, ACCENT.a];
     let fill_tex = create_tex(1, 1, 4, fill_pixel.as_mut_ptr(), fill_pixel.len());
     let mut dim_pixel = [DIM_BG.r, DIM_BG.g, DIM_BG.b, DIM_BG.a];
-    let dim_tex = create_tex(1, 1, 4, dim_pixel.as_mut_ptr(), dim_pixel.len());
+    create_tex(1, 1, 4, dim_pixel.as_mut_ptr(), dim_pixel.len());
     let mut icon = icon_pixels();
     let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
     // The slider is drawn the way vanilla draws it: a dark rounded groove with a
@@ -1632,7 +1637,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
 
     let mut rooted = 0;
     for texture in [
-        panel_tex, track_tex, fill_tex, dim_tex, icon_tex, slide_tex, thumb_tex,
+        panel_tex, track_tex, fill_tex, icon_tex, slide_tex, thumb_tex,
     ] {
         if texture.is_null() {
             continue;
@@ -1648,7 +1653,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     if panel_tex.is_null()
         || track_tex.is_null()
         || fill_tex.is_null()
-        || dim_tex.is_null()
         || slide_tex.is_null()
         || thumb_tex.is_null()
     {
@@ -1664,7 +1668,52 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mods = config_mods(logs_dir);
     trace(&format!("menu: config mods={}", mods.len()));
 
+    let workshop_layout = (|| {
+        let ty = get_type(c"".as_ptr(), c"MainMenu_Layout".as_ptr());
+        if ty.is_null() {
+            return None;
+        }
+        let instance = find_field(ty, "Instance");
+        let settings = find_field(ty, "Settings");
+        if instance.is_null() || settings.is_null() {
+            return None;
+        }
+        let mut labels = [ptr::null_mut(); 7];
+        let mut roots = [ptr::null_mut(); 7];
+        for (index, text) in [
+            "创意工坊",
+            "模组",
+            "材质包",
+            "音乐包",
+            "汉化包",
+            "字体包",
+            "返回",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            (labels[index], roots[index]) = rooted_string(text)?;
+        }
+        Some(WorkshopLayout {
+            instance,
+            settings,
+            rows: [
+                "Singleplayer",
+                "Multiplayer",
+                "Tutorial",
+                "Achievements",
+                "Credits",
+                "Settings",
+            ]
+            .map(|name| find_field(ty, name)),
+            labels,
+            _roots: roots,
+        })
+    })();
     let mut menu = Menu {
+        workshop_layout,
+        workshop_mods: None,
+        workshop_page: 0,
         batch: batch_field,
         draw_rect,
         draw_text,
@@ -1673,7 +1722,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         icon: icon_tex,
         track_tex,
         fill_tex,
-        dim_tex,
         slide_tex,
         thumb_tex,
         screen_w: screen_w.unwrap_or(Slot::Missing),
@@ -1681,7 +1729,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         mouse_x: mouse_x.unwrap_or(Slot::Missing),
         mouse_y: mouse_y.unwrap_or(Slot::Missing),
         mouse_left: mouse_left.unwrap_or(Slot::Missing),
-        mouse_left_release: mouse_left_release.unwrap_or(Slot::Missing),
         mods,
         ui: Ui::default(),
         texts: std::collections::HashMap::new(),
@@ -3104,6 +3151,259 @@ extern "C" fn on_pause_menu_pre(_: Handle, _: *mut Handle, _: *const c_void, _: 
     false
 }
 
+type WorkshopRows = [(Handle, [f32; 2]); 6];
+
+thread_local! {
+    static WORKSHOP_ROWS: std::cell::Cell<Option<WorkshopRows>> = const { std::cell::Cell::new(None) };
+}
+
+extern "C" fn on_main_menu_pre(_: Handle, _: *mut Handle, _: *const c_void, _: Handle) -> bool {
+    if WORKSHOP_OPEN.load(Ordering::Relaxed) {
+        return true;
+    }
+    unsafe { compact_workshop_rows() };
+    false
+}
+
+unsafe fn compact_workshop_rows() {
+    let Ok(guard) = WORKSHOP_MENU.lock() else {
+        return;
+    };
+    let Some(layout) = guard.as_ref().and_then(|menu| menu.workshop_layout) else {
+        return;
+    };
+    let Some(set) = super::patchlib_field_set_value else {
+        return;
+    };
+    let field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+    if field.is_null() || layout.rows.contains(&ptr::null_mut()) {
+        return;
+    }
+    let Some(root) =
+        read_value::<Handle>(layout.instance, ptr::null_mut()).filter(|root| !root.is_null())
+    else {
+        return;
+    };
+    let mut rows = [(ptr::null_mut(), [0.0; 2]); 6];
+    for (slot, row_field) in rows.iter_mut().zip(layout.rows) {
+        let Some(button) = read_value::<Handle>(row_field, root).filter(|button| !button.is_null())
+        else {
+            return;
+        };
+        let Some(position) = read_value::<[f32; 2]>(field, button) else {
+            return;
+        };
+        *slot = (button, position);
+    }
+    let top = rows[0].1[1];
+    if !rows.windows(2).all(|pair| pair[0].1[1] < pair[1].1[1]) {
+        return;
+    }
+    for (button, mut position) in rows {
+        position[1] = top + (position[1] - top) * (5.0 / 6.0);
+        set(field, button, ptr::from_mut(&mut position).cast());
+    }
+    WORKSHOP_ROWS.set(Some(rows));
+}
+
+extern "C" fn on_main_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
+    unsafe {
+        if !in_main_menu() {
+            WORKSHOP_OPEN.store(false, Ordering::Relaxed);
+            return;
+        }
+        let Ok(mut guard) = WORKSHOP_MENU.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            let logs = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+            if logs.is_null() {
+                return;
+            }
+            *guard = install_menu(logs);
+        }
+        let Some(menu) = guard.as_mut() else { return };
+        let rows = WORKSHOP_ROWS.take();
+        if let Some(rows) = rows {
+            if let Some(set) = super::patchlib_field_set_value {
+                let field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+                for (button, mut position) in rows {
+                    set(field, button, ptr::from_mut(&mut position).cast());
+                }
+            }
+        }
+        draw_workshop(menu, rows.is_some());
+    }
+}
+
+unsafe fn draw_workshop(menu: &mut Menu, compacted: bool) {
+    let Some(layout) = menu.workshop_layout else {
+        WORKSHOP_OPEN.store(false, Ordering::Relaxed);
+        return;
+    };
+    let Some(root) =
+        read_value::<Handle>(layout.instance, ptr::null_mut()).filter(|value| !value.is_null())
+    else {
+        return;
+    };
+    let Some(button) = read_value::<Handle>(layout.settings, root).filter(|value| !value.is_null())
+    else {
+        return;
+    };
+    let location_field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+    let address = TXN_DRAW.load(Ordering::Relaxed);
+    let Some(set) = super::patchlib_field_set_value else {
+        return;
+    };
+    if location_field.is_null() || address == 0 {
+        return;
+    }
+    let Some(position) = read_value::<[f32; 2]>(location_field, button) else {
+        return;
+    };
+    let open = WORKSHOP_OPEN.load(Ordering::Relaxed);
+    if !open && !compacted {
+        return;
+    }
+    let draw: unsafe extern "C" fn(
+        Handle,
+        Handle,
+        Handle,
+        u8,
+        *mut f32,
+        u8,
+        u8,
+        u8,
+        u8,
+        Handle,
+    ) -> i32 = std::mem::transmute(address);
+    let native_button = |label, mut target: [f32; 2]| {
+        let mut scale = 1.0;
+        set(location_field, button, ptr::from_mut(&mut target).cast());
+        let state = draw(
+            button,
+            ptr::null_mut(),
+            label,
+            0,
+            &mut scale,
+            0,
+            0,
+            0,
+            0,
+            ptr::null_mut(),
+        );
+        let mut original = position;
+        set(location_field, button, ptr::from_mut(&mut original).cast());
+        state == 0
+    };
+    if !open {
+        if native_button(layout.labels[0], position) {
+            WORKSHOP_OPEN.store(true, Ordering::Relaxed);
+            emit("workshop_opened", 0);
+        }
+        return;
+    }
+
+    let Some(batch) =
+        read_value::<Handle>(menu.batch, ptr::null_mut()).filter(|value| !value.is_null())
+    else {
+        return;
+    };
+    let width = read_slot_i32(menu.screen_w).unwrap_or(0);
+    let height = read_slot_i32(menu.screen_h).unwrap_or(0);
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let mut panel = panel_rect(width, height);
+    let inset = panel.w / 7;
+    panel.x += inset;
+    panel.w -= inset * 2;
+    (menu.draw_rect)(batch, menu.fill_tex, panel, WHITE);
+    (menu.draw_rect)(
+        batch,
+        menu.panel_tex,
+        Rect {
+            x: panel.x + 2,
+            y: panel.y + 2,
+            w: panel.w - 4,
+            h: panel.h - 4,
+        },
+        WHITE,
+    );
+    let draw_text = menu.draw_text;
+    let text = |label, y, scale| {
+        draw_text(
+            batch,
+            label,
+            (panel.x + panel.w / 2) as f32,
+            y as f32,
+            ROW_TEXT,
+            scale,
+            0.5,
+            0.5,
+            -1,
+        );
+    };
+    let footer = [position[0], position[1] - 38.0];
+    let viewing_mods = menu.workshop_mods.is_some();
+    text(
+        layout.labels[usize::from(viewing_mods)],
+        panel.y + panel.h / 10,
+        1.15,
+    );
+    if let Some(entries) = menu.workshop_mods.as_ref() {
+        let first = menu.workshop_page * 5;
+        let labels: Vec<_> = entries
+            .iter()
+            .skip(first)
+            .take(5)
+            .map(|entry| cached_text(menu, entry))
+            .collect();
+        for (index, label) in labels.into_iter().enumerate() {
+            if let Some(label) = label {
+                text(label, panel.y + panel.h * (index as i32 + 2) / 9, 0.78);
+            }
+        }
+        if entries.len() > 5 {
+            if let Some(label) = cached_text(menu, "下一页") {
+                if native_button(label, [footer[0], footer[1] - 40.0]) {
+                    menu.workshop_page = (menu.workshop_page + 1) % entries.len().div_ceil(5);
+                }
+            }
+        }
+    } else {
+        for (index, label) in layout.labels[2..6].iter().enumerate() {
+            text(*label, panel.y + panel.h * (index as i32 + 3) / 9, 0.85);
+        }
+        if native_button(layout.labels[1], [footer[0], footer[1] - 42.0]) {
+            let mut entries: Vec<_> = crate::mods()
+                .lock()
+                .map(|mods| {
+                    mods.iter()
+                        .filter(|(_, entry)| entry.initialized && !entry.cleanup_pending)
+                        .map(|(id, _)| String::from_utf8_lossy(id).into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            entries.sort();
+            if entries.is_empty() {
+                entries.push("当前没有运行中的 Rust 模组".to_owned());
+            }
+            for entry in &entries {
+                text_handle(menu, entry);
+            }
+            text_handle(menu, "下一页");
+            menu.workshop_page = 0;
+            menu.workshop_mods = Some(entries);
+            return;
+        }
+    }
+    if native_button(layout.labels[6], footer) && menu.workshop_mods.take().is_none() {
+        WORKSHOP_OPEN.store(false, Ordering::Relaxed);
+        emit("workshop_closed", 0);
+    }
+}
+
 extern "C" fn on_pause_menu_post(instance: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
     PAUSE_INSTANCE.store(instance as usize, Ordering::Relaxed);
     unsafe {
@@ -3292,6 +3592,7 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     let main = class(c"Main");
     let cursor = class(c"CursorManager");
     let settings = class(c"GUISettings");
+    let main_menu = class(c"GUIMainMenu");
     let pause_menu = class(c"GUISettingsPauseMenu");
     let player = class(c"Player");
 
@@ -3365,6 +3666,14 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         1,
         on_noop,
         Some(on_pause_offsets_post),
+    );
+    try_hook(
+        "main_menu_workshop",
+        main_menu,
+        c"Draw",
+        0,
+        on_main_menu_pre,
+        Some(on_main_menu_post),
     );
     try_hook(
         "pause_menu_draw",

@@ -25,7 +25,6 @@ use std::{
 mod audio;
 mod config;
 mod items;
-#[cfg(feature = "probe")]
 mod layout;
 #[cfg(target_os = "android")]
 mod memdl;
@@ -661,8 +660,7 @@ unsafe fn operate(
 unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |manifest, id, mods| {
         log_boot(manifest);
-        #[cfg(feature = "probe")]
-        npc::probe::install_once(manifest.logs_dir);
+        npc::menu::install_once(manifest.logs_dir);
         retry_quarantined();
         let owner = id.to_bytes();
         if quarantined_contains(owner) {
@@ -854,8 +852,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: c"zhuxihan123.rustloader".as_ptr(),
-        version_code: 170,
-        version: c"0.1.170".as_ptr(),
+        version_code: 173,
+        version: c"0.1.173".as_ptr(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

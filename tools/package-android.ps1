@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$KernelLib,
     [string]$ModDir,
     [string]$ModLib,
@@ -11,10 +11,13 @@ Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
 $root = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $root 'target/aarch64-linux-android/release'
-if (-not $ModDir) { throw 'package-android: -ModDir is required (examples/ was removed)' }
-if (-not $ModLib) { $ModLib = Join-Path $release 'libhello.so' }
-$ModDir = (Resolve-Path -LiteralPath $ModDir).Path
-$ModLib = (Resolve-Path -LiteralPath $ModLib).Path
+if ($ModDir) {
+    if (-not $ModLib) { throw 'package-android: -ModLib is required with -ModDir' }
+    $ModDir = (Resolve-Path -LiteralPath $ModDir).Path
+    $ModLib = (Resolve-Path -LiteralPath $ModLib).Path
+} elseif (-not $KernelLib) {
+    throw 'package-android: provide -KernelLib to package the loader, or -ModDir and -ModLib for a mod'
+}
 if (-not $OutputDir) { $OutputDir = Join-Path $root 'dist' }
 $dist = $OutputDir
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
@@ -154,6 +157,8 @@ namespace RustLoaderPackaging {
         if ([IO.File]::Exists($package)) { [IO.File]::Delete($package) }
     }
 }
+
+if (-not $ModDir) { return }
 
 $config = Get-Content -LiteralPath (Join-Path $ModDir 'rustmod.json') -Raw | ConvertFrom-Json
 if ($config.lib_name -cnotmatch '\A[A-Za-z0-9_-]+\z') { throw 'Invalid lib_name' }

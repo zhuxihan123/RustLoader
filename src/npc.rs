@@ -1,5 +1,7 @@
 use crate::{c_char, c_int, c_void, weapon, CStr, CString, ERROR, INVALID, OK};
 use rustloader_sdk::{NpcMotion, NpcOptions, RawNpc};
+#[path = "menu.rs"]
+pub(super) mod menu;
 #[path = "npc_action.rs"]
 pub(super) mod npc_action;
 #[path = "npc_attack.rs"]
@@ -8,9 +10,6 @@ pub(super) mod npc_attack;
 pub(super) mod npc_chain;
 #[path = "npc_laser.rs"]
 pub(super) mod npc_laser;
-#[cfg(feature = "probe")]
-#[path = "probe.rs"]
-pub(super) mod probe;
 #[path = "town_arrival.rs"]
 pub(super) mod town_arrival;
 #[path = "town_mood.rs"]

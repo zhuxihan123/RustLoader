@@ -21,7 +21,7 @@ RustLoader 把整个模组编译成**原生 arm64 代码**，直接读写游戏�
 
 | | |
 | --- | --- |
-| Loader 版本 | **0.1.170** |
+| Loader 版本 | **0.1.173** |
 | 状态 | 可用；范围与已知问题见 [docs/release-notes.md](docs/release-notes.md) |
 | SDK ABI | **25**（只追加，不重排） |
 | 游戏 | Terraria PE 1.4.6，Android arm64，单机 |

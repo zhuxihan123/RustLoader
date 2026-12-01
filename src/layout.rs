@@ -18,9 +18,12 @@ pub struct Layout {
 }
 
 #[derive(Deserialize, Clone, Debug)]
+#[allow(dead_code)] // `name`/`radius`/`thick`/`thumb_h` are editor-exported schema fields, wired as rendering grows
 pub struct El {
     #[serde(default)]
     pub kind: String,
+    // `name` is the element id in the editor; kept for the schema even though
+    // rendering currently matches elements by `key`/`kind` only.
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -34,6 +37,8 @@ pub struct El {
     pub h: f32,
     #[serde(default)]
     pub size: f32,
+    // Reserved styling fields exported by the editor; wired as rendering grows
+    // (rounded corners / stroke thickness / slider thumb size).
     #[serde(default)]
     pub radius: f32,
     #[serde(default)]
@@ -54,6 +59,7 @@ pub struct El {
 
 impl El {
     /// Parses `#rrggbb` (or `#rrggbbaa`); falls back to the given default.
+    #[allow(dead_code)] // used by tests; the loader will call it as styling is wired
     pub fn rgba(&self, field: &str, fallback: (u8, u8, u8, u8)) -> (u8, u8, u8, u8) {
         let raw = match field {
             "fill" => &self.fill,
@@ -63,11 +69,13 @@ impl El {
         parse_color(raw).unwrap_or(fallback)
     }
 
+    #[allow(dead_code)] // convenience matcher, kept for parity with the editor's kinds
     pub fn is(&self, kind: &str) -> bool {
         self.kind == kind
     }
 }
 
+#[allow(dead_code)] // used by `El::rgba` and tests
 pub fn parse_color(raw: &str) -> Option<(u8, u8, u8, u8)> {
     let hex = raw.strip_prefix('#')?;
     let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
