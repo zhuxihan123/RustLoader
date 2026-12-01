@@ -505,9 +505,11 @@ unsafe fn open_ime(menu: &mut Menu, row: usize) {
         ptr::from_mut(&mut keyboard).cast(),
         args.as_mut_ptr(),
     ) {
+        trace_line("ime: TouchScreenKeyboard.Open failed");
         return;
     }
     if keyboard.is_null() {
+        trace_line("ime: TouchScreenKeyboard.Open returned null");
         return;
     }
     let kept = root(keyboard);
@@ -1027,10 +1029,10 @@ fn row_height(panel: Rect) -> i32 {
 
 fn slider_track(content: Rect, row_h: i32) -> Rect {
     Rect {
-        x: content.x + 12,
-        y: content.y + row_h - 12,
-        w: content.w - 120,
-        h: 6,
+        x: content.x + 14,
+        y: content.y + row_h - 11,
+        w: content.w - 28,
+        h: 5,
     }
 }
 
@@ -1554,19 +1556,19 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
                     // grow the slider's touch band while keeping the thin visual.
                     let slider_zone = Rect {
                         x: track.x,
-                        y: track.y - 9,
+                        y: row_y + row_h - 16,
                         w: track.w,
-                        h: track.h + 18,
+                        h: 12,
                     };
                     use crate::config::Control;
-                    if row.has(Control::Slider) && slider_zone.contains(x, y) {
-                        Some(Hit::Slider(index))
-                    } else if row.has(Control::Stepper) && minus.contains(x, y) {
+                    if row.has(Control::Stepper) && minus.contains(x, y) {
                         Some(Hit::Step(index, -1))
                     } else if row.has(Control::Stepper) && plus.contains(x, y) {
                         Some(Hit::Step(index, 1))
                     } else if row.has(Control::Keypad) && value.contains(x, y) {
                         Some(Hit::Value(index))
+                    } else if row.has(Control::Slider) && slider_zone.contains(x, y) {
+                        Some(Hit::Slider(index))
                     } else {
                         None
                     }
@@ -2262,16 +2264,17 @@ unsafe fn draw_menu() {
                             }
                         }
                         if mask & MASK_SLIDER != 0 {
-                            let track_y = y + row_h - 12;
-                            paint(menu.track_tex, content.x + 12, track_y, content.w - 120, 6);
-                            let filled = ((content.w - 120) as f32 * fraction) as i32;
-                            paint(menu.fill_tex, content.x + 12, track_y, filled.max(2), 6);
+                            let track = slider_track(content, row_h);
+                            let track_y = y + (track.y - content.y);
+                            paint(menu.track_tex, track.x, track_y, track.w, track.h);
+                            let filled = (track.w as f32 * fraction) as i32;
+                            paint(menu.fill_tex, track.x, track_y, filled.max(2), track.h);
                             paint(
                                 menu.fill_tex,
-                                content.x + 12 + filled.max(2) - 4,
-                                track_y - 3,
+                                track.x + filled.max(2) - 4,
+                                track_y - 4,
                                 8,
-                                12,
+                                track.h + 8,
                             );
                         }
                     }
@@ -2286,10 +2289,10 @@ unsafe fn draw_menu() {
                                 VALUE_TEXT,
                             );
                         }
-                        if let Some(handle) = cached_text(menu, "‹") {
+                        if let Some(handle) = cached_text(menu, "<") {
                             text(handle, right - 120, y + (row_h - 6) / 2, 1.2, 0.5, ROW_TEXT);
                         }
-                        if let Some(handle) = cached_text(menu, "›") {
+                        if let Some(handle) = cached_text(menu, ">") {
                             text(handle, right - 6, y + (row_h - 6) / 2, 1.2, 0.5, ROW_TEXT);
                         }
                     }
