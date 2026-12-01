@@ -434,6 +434,13 @@ pub(crate) unsafe fn resolve_ime() {
     IME_ACTIVE.store(method("set_active", 1), Ordering::Relaxed);
     IME_DESTROY.store(method("Destroy", 0), Ordering::Relaxed);
     IME_HIDE_INPUT.store(method("set_hideInput", 1), Ordering::Relaxed);
+    let _ = ty;
+    trace_line(&format!(
+        "ime: type resolved open={:#x} text={:#x} status={:#x}",
+        IME_OPEN.load(Ordering::Relaxed),
+        IME_TEXT.load(Ordering::Relaxed),
+        IME_STATUS.load(Ordering::Relaxed)
+    ));
 }
 
 unsafe fn invoke_on(method: Handle, object: Handle, args: &mut [*mut c_void]) -> bool {
@@ -454,6 +461,7 @@ unsafe fn invoke_on(method: Handle, object: Handle, args: &mut [*mut c_void]) ->
 /// Opens the Android keyboard for the given row.
 #[inline(never)]
 unsafe fn open_ime(menu: &mut Menu, row: usize) {
+    trace_line(&format!("ime: opening row={row}"));
     let open = IME_OPEN.load(Ordering::Relaxed) as Handle;
     let Some(invoke) = weapon::patchlib_method_invoke_args else {
         return;
@@ -532,6 +540,10 @@ unsafe fn open_ime(menu: &mut Menu, row: usize) {
         keyboard,
         _root: kept,
     });
+    trace_line(&format!(
+        "ime: opened keyboard={:#x} limit={}",
+        keyboard as usize, 6
+    ));
     emit("ime_open", 0);
 }
 
@@ -1030,7 +1042,7 @@ fn row_height(panel: Rect) -> i32 {
 fn slider_track(content: Rect, row_h: i32) -> Rect {
     Rect {
         x: content.x + 14,
-        y: content.y + row_h - 11,
+        y: content.y + row_h / 2 - 2,
         w: content.w - 28,
         h: 5,
     }
@@ -1556,9 +1568,9 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
                     // grow the slider's touch band while keeping the thin visual.
                     let slider_zone = Rect {
                         x: track.x,
-                        y: row_y + row_h - 16,
+                        y: row_y + row_h / 2 - 10,
                         w: track.w,
-                        h: 12,
+                        h: 20,
                     };
                     use crate::config::Control;
                     if row.has(Control::Stepper) && minus.contains(x, y) {
@@ -1755,7 +1767,10 @@ unsafe fn capture_touch(menu: &mut Menu, width: i32, height: i32) {
                     Hit::Step(index, direction) => {
                         change_row(menu, index, |row| row.step_by(direction))
                     }
-                    Hit::Value(index) => PENDING_IME.store(index as i32, Ordering::Relaxed),
+                    Hit::Value(index) => {
+                        trace_line(&format!("ime: value tapped row={index}"));
+                        PENDING_IME.store(index as i32, Ordering::Relaxed);
+                    }
                     Hit::Slider(_) => {}
                 }
             }
