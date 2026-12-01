@@ -38,6 +38,7 @@ pub mod code {
     pub const UNSUPPORTED_SCHEMA_VERSION: &str = "unsupported_schema_version";
     pub const CONFIG_TOO_LARGE: &str = "config_too_large";
     pub const IO_ERROR: &str = "io_error";
+    pub const UNKNOWN_CONTROL: &str = "unknown_control";
 }
 
 /// One diagnostic. `key` is `None` for file-level problems.
@@ -71,6 +72,58 @@ pub struct SettingDecl {
     pub key: String,
     pub label: String,
     pub kind: Kind,
+    /// Widgets the author asked for, in display order. Empty means "use the
+    /// defaults for this kind".
+    pub controls: Vec<Control>,
+}
+
+/// A widget a mod author can request for a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Checkbox,
+    Switch,
+    Segmented,
+    Stepper,
+    Slider,
+    Keypad,
+    Cycle,
+    Dropdown,
+}
+
+impl Control {
+    fn parse(value: &str) -> Option<Control> {
+        Some(match value {
+            "checkbox" => Control::Checkbox,
+            "switch" => Control::Switch,
+            "segmented" => Control::Segmented,
+            "stepper" => Control::Stepper,
+            "slider" => Control::Slider,
+            "keypad" => Control::Keypad,
+            "cycle" => Control::Cycle,
+            "dropdown" => Control::Dropdown,
+            _ => return None,
+        })
+    }
+
+    fn fits(self, kind: &Kind) -> bool {
+        match self {
+            Control::Checkbox | Control::Switch | Control::Segmented => {
+                matches!(kind, Kind::Bool { .. })
+            }
+            Control::Stepper | Control::Slider | Control::Keypad => {
+                matches!(kind, Kind::Int { .. })
+            }
+            Control::Cycle | Control::Dropdown => matches!(kind, Kind::Enum { .. }),
+        }
+    }
+
+    fn default_for(kind: &Kind) -> Vec<Control> {
+        match kind {
+            Kind::Bool { .. } => vec![Control::Checkbox],
+            Kind::Int { .. } => vec![Control::Stepper, Control::Slider],
+            Kind::Enum { .. } => vec![Control::Cycle],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +198,7 @@ struct RawSetting {
     label: Option<String>,
     #[serde(rename = "type")]
     kind: Option<String>,
+    control: Option<serde_json::Value>,
     default: Option<serde_json::Value>,
     min: Option<i64>,
     max: Option<i64>,
@@ -165,6 +219,14 @@ fn label_scalars(s: &str) -> usize {
 /// Parse and validate a `config.json`.
 ///
 /// Order: size → JSON → schema version → limits → per-setting checks.
+pub fn type_name(kind: &Kind) -> &'static str {
+    match kind {
+        Kind::Bool { .. } => "bool",
+        Kind::Int { .. } => "int",
+        Kind::Enum { .. } => "enum",
+    }
+}
+
 pub fn parse_schema(bytes: &[u8]) -> Result<Schema, Vec<Diagnostic>> {
     if bytes.len() > MAX_CONFIG_BYTES {
         return Err(vec![Diagnostic::file(
@@ -371,7 +433,92 @@ pub fn parse_schema(bytes: &[u8]) -> Result<Schema, Vec<Diagnostic>> {
         };
 
         index.insert(key.clone(), decls.len());
-        decls.push(SettingDecl { key, label, kind });
+        let controls = match raw_setting.control.as_ref() {
+            None => Control::default_for(&kind),
+            Some(serde_json::Value::String(name)) => match Control::parse(name.as_str()) {
+                Some(control) if control.fits(&kind) => vec![control],
+                Some(control) => {
+                    diagnostics.push(Diagnostic::item(
+                        &key,
+                        code::TYPE_MISMATCH,
+                        format!(
+                            "control `{name}` does not fit a {} setting",
+                            type_name(&kind)
+                        ),
+                    ));
+                    let _ = control;
+                    Control::default_for(&kind)
+                }
+                None => {
+                    diagnostics.push(Diagnostic::item(
+                        &key,
+                        code::UNKNOWN_CONTROL,
+                        format!("unknown control `{name}`"),
+                    ));
+                    Control::default_for(&kind)
+                }
+            },
+            Some(serde_json::Value::Array(items)) => {
+                let mut controls = Vec::new();
+                let mut ok = true;
+                for item in items {
+                    let Some(name) = item.as_str() else {
+                        diagnostics.push(Diagnostic::item(
+                            &key,
+                            code::TYPE_MISMATCH,
+                            "control entries must be strings".to_owned(),
+                        ));
+                        ok = false;
+                        break;
+                    };
+                    match Control::parse(name) {
+                        Some(control) if control.fits(&kind) => controls.push(control),
+                        Some(_) => {
+                            diagnostics.push(Diagnostic::item(
+                                &key,
+                                code::TYPE_MISMATCH,
+                                format!(
+                                    "control `{name}` does not fit a {} setting",
+                                    type_name(&kind)
+                                ),
+                            ));
+                            ok = false;
+                            break;
+                        }
+                        None => {
+                            diagnostics.push(Diagnostic::item(
+                                &key,
+                                code::UNKNOWN_CONTROL,
+                                format!("unknown control `{name}`"),
+                            ));
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok && controls.is_empty() {
+                    Control::default_for(&kind)
+                } else if ok {
+                    controls
+                } else {
+                    Control::default_for(&kind)
+                }
+            }
+            Some(_) => {
+                diagnostics.push(Diagnostic::item(
+                    &key,
+                    code::TYPE_MISMATCH,
+                    "control must be a string or an array of strings".to_owned(),
+                ));
+                Control::default_for(&kind)
+            }
+        };
+        decls.push(SettingDecl {
+            key,
+            label,
+            kind,
+            controls,
+        });
     }
 
     if diagnostics.is_empty() {
@@ -711,5 +858,60 @@ mod tests {
         let resolved = resolve(&schema, &file);
         assert_eq!(codes(&resolved.diagnostics), vec![code::OUT_OF_RANGE]);
         assert_eq!(resolved.values["speed"], Value::Int(5));
+    }
+
+    #[test]
+    fn control_defaults_follow_the_type() {
+        let schema = parse_schema(
+            br#"{"schema_version":1,"settings":[
+                {"key":"a","label":"A","type":"bool","default":true},
+                {"key":"b","label":"B","type":"int","default":2,"min":1,"max":5,"step":1},
+                {"key":"c","label":"C","type":"enum","default":"x","options":[{"key":"x","label":"X"}]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(schema.decls[0].controls, vec![Control::Checkbox]);
+        assert_eq!(
+            schema.decls[1].controls,
+            vec![Control::Stepper, Control::Slider]
+        );
+        assert_eq!(schema.decls[2].controls, vec![Control::Cycle]);
+    }
+
+    #[test]
+    fn control_array_is_honoured_in_order() {
+        let schema = parse_schema(
+            br#"{"schema_version":1,"settings":[
+                {"key":"b","label":"B","type":"int","default":2,"min":1,"max":5,"step":1,
+                 "control":["keypad","stepper"]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            schema.decls[0].controls,
+            vec![Control::Keypad, Control::Stepper]
+        );
+    }
+
+    #[test]
+    fn unknown_control_is_rejected() {
+        let error = parse_schema(
+            br#"{"schema_version":1,"settings":[
+                {"key":"a","label":"A","type":"bool","default":true,"control":"joystick"}
+            ]}"#,
+        )
+        .unwrap_err();
+        assert_eq!(error[0].code, code::UNKNOWN_CONTROL);
+    }
+
+    #[test]
+    fn control_must_fit_the_type() {
+        let error = parse_schema(
+            br#"{"schema_version":1,"settings":[
+                {"key":"a","label":"A","type":"bool","default":true,"control":"slider"}
+            ]}"#,
+        )
+        .unwrap_err();
+        assert_eq!(error[0].code, code::TYPE_MISMATCH);
     }
 }

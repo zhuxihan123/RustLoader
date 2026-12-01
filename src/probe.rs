@@ -23,7 +23,7 @@ use std::{
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::Instant,
@@ -224,8 +224,32 @@ static GAME_MENU_GETTER: AtomicUsize = AtomicUsize::new(0);
 /// the vanilla pause-menu buttons from firing while our panel is open.
 static MOUSE_LEFT_SETTER: AtomicUsize = AtomicUsize::new(0);
 static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
+/// The engine's own per-finger touch state (`CursorManager`), which has real
+/// down/up edges. `Main.mouseLeft` latches on this build, so edge detection on it
+/// drops most taps; LuaLoader reads these same cursors and it works there.
+static CM_INSTANCE_FIELD: AtomicUsize = AtomicUsize::new(0);
+static CM_NUM_METHOD: AtomicUsize = AtomicUsize::new(0);
+static CM_GET_METHOD: AtomicUsize = AtomicUsize::new(0);
+static CURSOR_POS_FIELD: AtomicUsize = AtomicUsize::new(0);
+static CURSOR_DOWN_FIELD: AtomicUsize = AtomicUsize::new(0);
+static CURSOR_IGNORE_WORLD: AtomicUsize = AtomicUsize::new(0);
+static CURSOR_IGNORE: AtomicUsize = AtomicUsize::new(0);
+static ADJUST_SCREEN_METHOD: AtomicUsize = AtomicUsize::new(0);
+
 static FRAME_X: AtomicI32 = AtomicI32::new(-1);
+/// Row whose editor the next frame should open; -1 means nothing pending.
+static PENDING_IME: AtomicI32 = AtomicI32::new(-1);
 static FRAME_Y: AtomicI32 = AtomicI32::new(-1);
+/// Vanilla pause-menu row grid, read from `GUIContollerTransactionButtonList._items`.
+/// `x`/`y0` are offsets from the screen centre; `step` is the row pitch.
+static FRAME_FRESH: AtomicBool = AtomicBool::new(false);
+static HELD_FRAMES: AtomicUsize = AtomicUsize::new(0);
+static ACTION_FRAME: AtomicU64 = AtomicU64::new(0);
+static ACTION_XY: AtomicI64 = AtomicI64::new(i64::MIN);
+static VANILLA_X: AtomicI32 = AtomicI32::new(i32::MIN);
+static VANILLA_Y0: AtomicI32 = AtomicI32::new(i32::MIN);
+static VANILLA_STEP: AtomicI32 = AtomicI32::new(0);
+static VANILLA_ROW_H: AtomicI32 = AtomicI32::new(0);
 static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
 static ITEMS_FIELD: AtomicUsize = AtomicUsize::new(0);
 static LOCATION_FIELD: AtomicUsize = AtomicUsize::new(0);
@@ -254,6 +278,7 @@ struct Menu {
     mouse_x: Slot,
     mouse_y: Slot,
     mouse_left: Slot,
+    mouse_left_release: Slot,
     track_tex: Handle,
     fill_tex: Handle,
     dim_tex: Handle,
@@ -261,6 +286,322 @@ struct Menu {
     ui: Ui,
     texts: std::collections::HashMap<String, (Handle, Handle)>,
     _roots: [Handle; 4],
+}
+
+/// Resolves `CursorManager` / `Cursor` / `AdjustRealScreenForUI` once. Only touches
+/// metadata, so it is safe during mod loading (no asset or graphics work).
+pub(crate) unsafe fn resolve_touch_api() {
+    let Some(get_type) = weapon::patchlib_type_get_type else {
+        return;
+    };
+    let Some(get_field) = weapon::patchlib_type_get_field else {
+        return;
+    };
+    let Some(get_method) = weapon::patchlib_type_get_method_by_param_count else {
+        return;
+    };
+    let class = |name: &str| -> Handle {
+        let ns = CString::new("").unwrap_or_default();
+        let n = CString::new(name).unwrap_or_default();
+        get_type(ns.as_ptr(), n.as_ptr())
+    };
+    // A method *handle* is a descriptor, not code: calling it directly jumps into
+    // the heap (scudo) and kills the process. Always go through
+    // `patchlib_method_get_pointer` before transmuting to a function pointer.
+    let pointer = super::patchlib_method_get_pointer;
+    let method = |ty: Handle, name: &str, count: i32| -> usize {
+        let n = CString::new(name).unwrap_or_default();
+        let handle = get_method(ty, n.as_ptr(), count);
+        if handle.is_null() {
+            return 0;
+        }
+        match pointer {
+            Some(get_pointer) => get_pointer(handle) as usize,
+            None => 0,
+        }
+    };
+    let field = |ty: Handle, name: &str| -> usize {
+        let n = CString::new(name).unwrap_or_default();
+        get_field(ty, n.as_ptr()) as usize
+    };
+
+    let manager = class("CursorManager");
+    if !manager.is_null() {
+        CM_INSTANCE_FIELD.store(field(manager, "Instance"), Ordering::Relaxed);
+        CM_NUM_METHOD.store(method(manager, "GetNumCursors", 0), Ordering::Relaxed);
+        CM_GET_METHOD.store(method(manager, "GetCursor", 1), Ordering::Relaxed);
+    }
+    let cursor = class("Cursor");
+    if !cursor.is_null() {
+        CURSOR_POS_FIELD.store(field(cursor, "Position"), Ordering::Relaxed);
+        CURSOR_DOWN_FIELD.store(field(cursor, "Down"), Ordering::Relaxed);
+        CURSOR_IGNORE_WORLD.store(field(cursor, "IgnoreForWorld"), Ordering::Relaxed);
+        CURSOR_IGNORE.store(field(cursor, "Ignore"), Ordering::Relaxed);
+    }
+    let runner = class("XNAUnityRunner");
+    if !runner.is_null() {
+        ADJUST_SCREEN_METHOD.store(
+            method(runner, "AdjustRealScreenForUI", 1),
+            Ordering::Relaxed,
+        );
+    }
+}
+
+/// Returns `(ui_x, ui_y, down)` for the finger that is currently down, else the
+/// first finger's position with `down = false`.
+unsafe fn current_touch() -> Option<(i32, i32, bool)> {
+    let instance_field = CM_INSTANCE_FIELD.load(Ordering::Relaxed) as Handle;
+    let num = CM_NUM_METHOD.load(Ordering::Relaxed) as *const c_void;
+    let get = CM_GET_METHOD.load(Ordering::Relaxed) as *const c_void;
+    let pos_field = CURSOR_POS_FIELD.load(Ordering::Relaxed) as Handle;
+    let down_field = CURSOR_DOWN_FIELD.load(Ordering::Relaxed) as Handle;
+    if instance_field.is_null()
+        || num.is_null()
+        || get.is_null()
+        || pos_field.is_null()
+        || down_field.is_null()
+    {
+        return None;
+    }
+    let manager = read_value::<Handle>(instance_field, ptr::null_mut())?;
+    if manager.is_null() {
+        return None;
+    }
+    let count: unsafe extern "C" fn(Handle) -> i32 = std::mem::transmute(num);
+    let at: unsafe extern "C" fn(Handle, i32) -> Handle = std::mem::transmute(get);
+    let adjust: Option<unsafe extern "C" fn(V2) -> V2> = {
+        let raw = ADJUST_SCREEN_METHOD.load(Ordering::Relaxed) as *const c_void;
+        if raw.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute(raw))
+        }
+    };
+    let total = count(manager);
+    let mut fallback: Option<(V2, bool)> = None;
+    for index in 0..total.clamp(0, 16) {
+        let cursor = at(manager, index);
+        if cursor.is_null() {
+            continue;
+        }
+        let Some(position) = read_value::<V2>(pos_field, cursor) else {
+            continue;
+        };
+        let down = read_value::<bool>(down_field, cursor).unwrap_or(false);
+        let position = match adjust {
+            Some(adjust) => adjust(position),
+            None => position,
+        };
+        if down {
+            return Some((position.x as i32, position.y as i32, true));
+        }
+        if fallback.is_none() {
+            fallback = Some((position, false));
+        }
+    }
+    fallback.map(|(position, down)| (position.x as i32, position.y as i32, down))
+}
+
+static IME_OPEN: AtomicUsize = AtomicUsize::new(0);
+static IME_TEXT: AtomicUsize = AtomicUsize::new(0);
+static IME_STATUS: AtomicUsize = AtomicUsize::new(0);
+static IME_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static IME_DESTROY: AtomicUsize = AtomicUsize::new(0);
+static IME_HIDE_INPUT: AtomicUsize = AtomicUsize::new(0);
+
+/// Resolves `UnityEngine.TouchScreenKeyboard`; the same route LuaLoader takes to
+/// raise the Android soft keyboard instead of painting a keypad.
+pub(crate) unsafe fn resolve_ime() {
+    let Some(get_type) = weapon::patchlib_type_get_type else {
+        return;
+    };
+    let Some(get_method) = weapon::patchlib_type_get_method_by_param_count else {
+        return;
+    };
+    let ns = CString::new("UnityEngine").unwrap_or_default();
+    let name = CString::new("TouchScreenKeyboard").unwrap_or_default();
+    let ty = get_type(ns.as_ptr(), name.as_ptr());
+    if ty.is_null() {
+        return;
+    }
+    let method = |name: &str, count: i32| -> usize {
+        let n = CString::new(name).unwrap_or_default();
+        get_method(ty, n.as_ptr(), count) as usize
+    };
+    IME_OPEN.store(method("Open", 8), Ordering::Relaxed);
+    IME_TEXT.store(method("get_text", 0), Ordering::Relaxed);
+    IME_STATUS.store(method("get_status", 0), Ordering::Relaxed);
+    IME_ACTIVE.store(method("set_active", 1), Ordering::Relaxed);
+    IME_DESTROY.store(method("Destroy", 0), Ordering::Relaxed);
+    IME_HIDE_INPUT.store(method("set_hideInput", 1), Ordering::Relaxed);
+}
+
+unsafe fn invoke_on(method: Handle, object: Handle, args: &mut [*mut c_void]) -> bool {
+    let Some(invoke) = weapon::patchlib_method_invoke_args else {
+        return false;
+    };
+    if method.is_null() {
+        return false;
+    }
+    let pointer = if args.is_empty() {
+        ptr::null_mut()
+    } else {
+        args.as_mut_ptr()
+    };
+    invoke(method, object, ptr::null_mut(), pointer)
+}
+
+/// Opens the Android keyboard for the given row.
+#[inline(never)]
+unsafe fn open_ime(menu: &mut Menu, row: usize) {
+    let open = IME_OPEN.load(Ordering::Relaxed) as Handle;
+    let Some(invoke) = weapon::patchlib_method_invoke_args else {
+        return;
+    };
+    let Some(create) = patchlib_string_create else {
+        return;
+    };
+    let Some(root) = super::patchlib_object_root else {
+        return;
+    };
+    if open.is_null() {
+        return;
+    }
+    let Some(Screen::Detail(entry)) = menu.ui.screen else {
+        return;
+    };
+    let Some(row_ref) = menu.mods.get(entry).and_then(|m| m.rows.get(row)) else {
+        return;
+    };
+    let initial = CString::new(row_ref.shown()).unwrap_or_default();
+    let text = create(initial.as_ptr());
+    let empty = create(CString::new("").unwrap_or_default().as_ptr());
+    if text.is_null() || empty.is_null() {
+        return;
+    }
+    // TouchScreenKeyboardType.NumberPad == 4; six characters is the schema budget.
+    let mut kind = 4_i32;
+    let mut autocorrect = false;
+    let mut multiline = false;
+    let mut secure = false;
+    let mut alert = false;
+    let mut limit = 6_i32;
+    let mut text_slot = text;
+    let mut empty_slot = empty;
+    let mut args = [
+        ptr::from_mut(&mut text_slot).cast::<c_void>(),
+        ptr::from_mut(&mut kind).cast::<c_void>(),
+        ptr::from_mut(&mut autocorrect).cast::<c_void>(),
+        ptr::from_mut(&mut multiline).cast::<c_void>(),
+        ptr::from_mut(&mut secure).cast::<c_void>(),
+        ptr::from_mut(&mut alert).cast::<c_void>(),
+        ptr::from_mut(&mut empty_slot).cast::<c_void>(),
+        ptr::from_mut(&mut limit).cast::<c_void>(),
+    ];
+    let mut keyboard: Handle = ptr::null_mut();
+    if !invoke(
+        open,
+        ptr::null_mut(),
+        ptr::from_mut(&mut keyboard).cast(),
+        args.as_mut_ptr(),
+    ) {
+        return;
+    }
+    if keyboard.is_null() {
+        return;
+    }
+    let kept = root(keyboard);
+    let mut hidden = true;
+    let mut hide_args = [ptr::from_mut(&mut hidden).cast::<c_void>()];
+    let _ = invoke_on(
+        IME_HIDE_INPUT.load(Ordering::Relaxed) as Handle,
+        ptr::null_mut(),
+        &mut hide_args,
+    );
+    let mut on = true;
+    let mut active_args = [ptr::from_mut(&mut on).cast::<c_void>()];
+    let _ = invoke_on(
+        IME_ACTIVE.load(Ordering::Relaxed) as Handle,
+        keyboard,
+        &mut active_args,
+    );
+    menu.ui.ime = Some(Ime {
+        row,
+        keyboard,
+        _root: kept,
+    });
+    emit("ime_open", 0);
+}
+
+/// Polls the open keyboard and applies the number once it is confirmed.
+#[inline(never)]
+unsafe fn poll_ime(menu: &mut Menu) {
+    let Some(ime) = menu.ui.ime.as_ref() else {
+        return;
+    };
+    let keyboard = ime.keyboard;
+    let row = ime.row;
+    let status_method = IME_STATUS.load(Ordering::Relaxed) as Handle;
+    if status_method.is_null() {
+        return;
+    }
+    let Some(invoke) = weapon::patchlib_method_invoke_args else {
+        return;
+    };
+    let mut status = 0_i32;
+    if !invoke(
+        status_method,
+        keyboard,
+        ptr::from_mut(&mut status).cast(),
+        ptr::null_mut(),
+    ) {
+        return;
+    }
+    // 0 Visible, 1 Done, 2 Canceled, 3 LostFocus.
+    if status == 0 {
+        return;
+    }
+    if status != 2 {
+        let text_method = IME_TEXT.load(Ordering::Relaxed) as Handle;
+        if !text_method.is_null() {
+            let mut value: Handle = ptr::null_mut();
+            if invoke(
+                text_method,
+                keyboard,
+                ptr::from_mut(&mut value).cast(),
+                ptr::null_mut(),
+            ) && !value.is_null()
+            {
+                if let Some(c_str) = super::town_mood::patchlib_string_cstr {
+                    let raw = c_str(value);
+                    if !raw.is_null() {
+                        let parsed = std::ffi::CStr::from_ptr(raw)
+                            .to_string_lossy()
+                            .trim()
+                            .parse::<i64>();
+                        if let Ok(number) = parsed {
+                            if let Some(Screen::Detail(entry)) = menu.ui.screen {
+                                if let Some(module) = menu.mods.get_mut(entry) {
+                                    if let Some(target) = module.rows.get_mut(row) {
+                                        target.set_int(number);
+                                        save_row_async(module.dir.clone(), target.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut destroy_args: [*mut c_void; 0] = [];
+    let _ = invoke_on(
+        IME_DESTROY.load(Ordering::Relaxed) as Handle,
+        keyboard,
+        &mut destroy_args,
+    );
+    menu.ui.ime = None;
+    emit("ime_closed", 0);
 }
 
 unsafe fn read_value<T: Copy>(field: Handle, object: Handle) -> Option<T> {
@@ -412,11 +753,13 @@ unsafe fn read_slot_bool(slot: Slot) -> Option<bool> {
 }
 
 /// One editable setting, kept in memory while the panel is open.
+#[derive(Clone)]
 struct Row {
     key: String,
     label: String,
     kind: RowKind,
     value: crate::config::Value,
+    controls: Vec<crate::config::Control>,
 }
 
 #[derive(Clone)]
@@ -427,6 +770,10 @@ enum RowKind {
 }
 
 impl Row {
+    fn has(&self, control: crate::config::Control) -> bool {
+        self.controls.contains(&control)
+    }
+
     fn shown(&self) -> String {
         match &self.value {
             crate::config::Value::Bool(value) => if *value { "开" } else { "关" }.to_owned(),
@@ -502,6 +849,14 @@ impl ModEntry {
     fn name(&self) -> String {
         self.pkg.rsplit('.').next().unwrap_or(&self.pkg).to_owned()
     }
+}
+
+/// Persists one row off the render thread. Doing serde plus file IO inline in the
+/// draw hook has crashed the game (corrupted frame pointer), so the write runs on
+/// a short-lived worker thread where the stack is plenty and no managed code runs.
+#[inline(never)]
+fn save_row_async(dir: std::path::PathBuf, row: Row) {
+    std::thread::spawn(move || save_row(&dir, &row));
 }
 
 fn save_row(dir: &std::path::Path, row: &Row) {
@@ -588,6 +943,7 @@ fn config_mods(logs_dir: *const c_char) -> Vec<ModEntry> {
                 label: decl.label.clone(),
                 kind,
                 value,
+                controls: decl.controls.clone(),
             });
         }
         mods.push(ModEntry { pkg, dir, rows });
@@ -613,6 +969,14 @@ enum Hit {
     Value(usize),
 }
 
+/// One open system keyboard. `root` keeps the managed `TouchScreenKeyboard`
+/// alive across frames; dropping it lets the GC collect the object under us.
+struct Ime {
+    row: usize,
+    keyboard: Handle,
+    _root: Handle,
+}
+
 #[derive(Default)]
 struct Ui {
     screen: Option<Screen>,
@@ -622,12 +986,12 @@ struct Ui {
     press_hit: Option<Hit>,
     dragging: bool,
     slider: Option<usize>,
-    keypad: Option<(usize, String)>,
+    ime: Option<Ime>,
 }
 
 fn panel_rect(width: i32, height: i32) -> Rect {
-    let w = width * 82 / 100;
-    let h = height * 86 / 100;
+    let w = width * 73 / 100;
+    let h = height * 78 / 100;
     Rect {
         x: (width - w) / 2,
         y: (height - h) / 2,
@@ -639,18 +1003,21 @@ fn panel_rect(width: i32, height: i32) -> Rect {
 fn back_rect(panel: Rect) -> Rect {
     Rect {
         x: panel.x + 12,
-        y: panel.y + 8,
-        w: 132,
-        h: 38,
+        y: panel.y + 52,
+        w: 120,
+        h: 34,
     }
 }
 
 fn content_rect(panel: Rect) -> Rect {
+    // The top ~90px of the screen sits under the Android gesture strip, so the
+    // close button lives below it and the content starts under the button.
+    let header = (panel.h / 10).max(96);
     Rect {
         x: panel.x + 14,
-        y: panel.y + panel.h / 10 + 10,
+        y: panel.y + header,
         w: panel.w - 28,
-        h: panel.h - panel.h / 10 - 62,
+        h: panel.h - header - 52,
     }
 }
 
@@ -692,75 +1059,6 @@ fn scroll_thumb(panel: Rect, content_h: i32, view_h: i32, scroll: f32) -> (Rect,
             h: thumb_h,
         },
     )
-}
-
-fn keypad_rect(width: i32, height: i32) -> Rect {
-    Rect {
-        x: width / 5,
-        y: height / 5,
-        w: width * 3 / 5,
-        h: height * 3 / 5,
-    }
-}
-
-fn keypad_keys(pad: Rect) -> Vec<(Rect, &'static str)> {
-    let mut keys = Vec::new();
-    let labels: [[&str; 3]; 3] = [["7", "8", "9"], ["4", "5", "6"], ["1", "2", "3"]];
-    let gap = 6;
-    let cell_w = (pad.w - gap * 4) / 3;
-    let cell_h = (pad.h - gap * 6) / 4;
-    for (row, row_labels) in labels.iter().enumerate() {
-        for (col, label) in row_labels.iter().enumerate() {
-            keys.push((
-                Rect {
-                    x: pad.x + gap + col as i32 * (cell_w + gap),
-                    y: pad.y + gap + row as i32 * (cell_h + gap),
-                    w: cell_w,
-                    h: cell_h,
-                },
-                *label,
-            ));
-        }
-    }
-    let bottom = pad.y + gap * 4 + cell_h * 3;
-    keys.push((
-        Rect {
-            x: pad.x + gap,
-            y: bottom,
-            w: cell_w,
-            h: cell_h,
-        },
-        "0",
-    ));
-    keys.push((
-        Rect {
-            x: pad.x + gap * 2 + cell_w,
-            y: bottom,
-            w: cell_w,
-            h: cell_h,
-        },
-        "清除",
-    ));
-    keys.push((
-        Rect {
-            x: pad.x + gap * 3 + cell_w * 2,
-            y: bottom,
-            w: cell_w,
-            h: cell_h,
-        },
-        "取消",
-    ));
-    let action = pad.y + gap * 5 + cell_h * 4;
-    keys.push((
-        Rect {
-            x: pad.x + gap,
-            y: action,
-            w: pad.w - gap * 2,
-            h: (pad.y + pad.h - gap - action).max(20),
-        },
-        "确定",
-    ));
-    keys
 }
 
 unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
@@ -825,6 +1123,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mouse_x = read_slot(main, "mouseX", &trace);
     let mouse_y = read_slot(main, "mouseY", &trace);
     let mouse_left = read_slot(main, "mouseLeft", &trace);
+    let mouse_left_release = read_slot(main, "mouseLeftRelease", &trace);
     trace(&format!(
         "menu slots: batch={} screen={:?}/{:?} mouse={:?}/{:?}/{:?}",
         !batch_field.is_null(),
@@ -909,6 +1208,7 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
         mouse_x: mouse_x.unwrap_or(Slot::Missing),
         mouse_y: mouse_y.unwrap_or(Slot::Missing),
         mouse_left: mouse_left.unwrap_or(Slot::Missing),
+        mouse_left_release: mouse_left_release.unwrap_or(Slot::Missing),
         mods,
         ui: Ui::default(),
         texts: std::collections::HashMap::new(),
@@ -1047,6 +1347,23 @@ impl Rect {
 }
 
 fn settings_entry(width: i32, height: i32) -> Rect {
+    // Sit directly under the last vanilla row: same x offset from the screen
+    // centre, one extra row step below the sixth button.
+    let step = VANILLA_STEP.load(Ordering::Relaxed);
+    let row_h = if VANILLA_ROW_H.load(Ordering::Relaxed) > 0 {
+        VANILLA_ROW_H.load(Ordering::Relaxed)
+    } else {
+        (step * 44 / 48).max(36)
+    };
+    if step > 0 && VANILLA_X.load(Ordering::Relaxed) != i32::MIN {
+        let w = width * 27 / 100;
+        return Rect {
+            x: width / 2 + VANILLA_X.load(Ordering::Relaxed),
+            y: height / 2 + VANILLA_Y0.load(Ordering::Relaxed) + step * 6,
+            w,
+            h: row_h,
+        };
+    }
     let w = width * 27 / 100;
     Rect {
         x: (width - w) / 2,
@@ -1085,6 +1402,33 @@ unsafe fn set_mouse_left(value: bool) {
     );
 }
 
+const MASK_STEPPER: u8 = 1;
+const MASK_SLIDER: u8 = 2;
+const MASK_KEYPAD: u8 = 4;
+const MASK_SWITCH: u8 = 8;
+const MASK_CYCLE: u8 = 16;
+
+fn control_mask(row: &Row) -> u8 {
+    use crate::config::Control;
+    let mut mask = 0;
+    if row.has(Control::Stepper) {
+        mask |= MASK_STEPPER;
+    }
+    if row.has(Control::Slider) {
+        mask |= MASK_SLIDER;
+    }
+    if row.has(Control::Keypad) {
+        mask |= MASK_KEYPAD;
+    }
+    if row.has(Control::Switch) {
+        mask |= MASK_SWITCH;
+    }
+    if row.has(Control::Cycle) || row.has(Control::Dropdown) || row.has(Control::Segmented) {
+        mask |= MASK_CYCLE;
+    }
+    mask
+}
+
 /// Height of everything the current screen wants to show.
 fn screen_height(menu: &Menu, row_h: i32) -> i32 {
     match menu.ui.screen.unwrap_or(Screen::Mods) {
@@ -1094,6 +1438,57 @@ fn screen_height(menu: &Menu, row_h: i32) -> i32 {
             .get(index)
             .map(|entry| entry.rows.len() as i32 * row_h)
             .unwrap_or(0),
+    }
+}
+
+unsafe fn dump_vanilla_layout() {
+    if VANILLA_DUMPED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    {
+        let instance = PAUSE_INSTANCE.load(Ordering::Relaxed) as Handle;
+        let list_field = LIST_FIELD.load(Ordering::Relaxed) as Handle;
+        let items_field = ITEMS_FIELD.load(Ordering::Relaxed) as Handle;
+        let location_field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+        let scale_field = SCALE_FIELD.load(Ordering::Relaxed) as Handle;
+        if !instance.is_null() && !list_field.is_null() {
+            if let Some(list) = read_value::<Handle>(list_field, instance) {
+                if let Some(items) = read_value::<Handle>(items_field, list) {
+                    if let (Some(length), Some(at)) =
+                        (super::patchlib_array_length, super::patchlib_array_at)
+                    {
+                        let count = length(items);
+                        trace_line(&format!("vanilla: {count} items"));
+                        for index in 0..count.min(12) {
+                            let mut item: Handle = ptr::null_mut();
+                            if !at(items, index, ptr::from_mut(&mut item).cast()) || item.is_null()
+                            {
+                                trace_line(&format!("vanilla: item {index} missing"));
+                                continue;
+                            }
+                            if item.is_null() {
+                                continue;
+                            }
+                            let location = read_value::<[f32; 2]>(location_field, item)
+                                .unwrap_or([-1.0, -1.0]);
+                            let scale = read_value::<f32>(scale_field, item).unwrap_or(-1.0);
+                            trace_line(&format!(
+                                "vanilla: item {index} at {:.1},{:.1} scale {:.2}",
+                                location[0], location[1], scale
+                            ));
+                            if index == 0 {
+                                VANILLA_X.store(location[0].round() as i32, Ordering::Relaxed);
+                                VANILLA_Y0.store(location[1].round() as i32, Ordering::Relaxed);
+                            } else if index == 1 {
+                                let step = (location[1] - VANILLA_Y0.load(Ordering::Relaxed) as f32)
+                                    .round() as i32;
+                                VANILLA_STEP.store(step, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1155,13 +1550,22 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
                         w: 20,
                         h: 20,
                     };
-                    if track.contains(x, y) {
+                    // A 6px-high track is far too thin to hit with a finger, so
+                    // grow the slider's touch band while keeping the thin visual.
+                    let slider_zone = Rect {
+                        x: track.x,
+                        y: track.y - 9,
+                        w: track.w,
+                        h: track.h + 18,
+                    };
+                    use crate::config::Control;
+                    if row.has(Control::Slider) && slider_zone.contains(x, y) {
                         Some(Hit::Slider(index))
-                    } else if minus.contains(x, y) {
+                    } else if row.has(Control::Stepper) && minus.contains(x, y) {
                         Some(Hit::Step(index, -1))
-                    } else if plus.contains(x, y) {
+                    } else if row.has(Control::Stepper) && plus.contains(x, y) {
                         Some(Hit::Step(index, 1))
-                    } else if value.contains(x, y) {
+                    } else if row.has(Control::Keypad) && value.contains(x, y) {
                         Some(Hit::Value(index))
                     } else {
                         None
@@ -1172,6 +1576,7 @@ unsafe fn hit_test(menu: &Menu, x: i32, y: i32) -> Option<Hit> {
     }
 }
 
+#[inline(never)]
 unsafe fn apply_slider(menu: &mut Menu, index: usize, x: i32) {
     let Some(width) = read_slot_i32(menu.screen_w) else {
         return;
@@ -1198,24 +1603,29 @@ unsafe fn apply_slider(menu: &mut Menu, index: usize, x: i32) {
 }
 
 /// Runs before the vanilla pause menu draws and handles its own buttons.
-unsafe fn capture_touch() {
-    let Ok(mut guard) = MENU.lock() else {
-        return;
-    };
-    let Some(menu) = guard.as_mut() else {
-        return;
-    };
-    let width = read_slot_i32(menu.screen_w).unwrap_or(0);
-    let height = read_slot_i32(menu.screen_h).unwrap_or(0);
+fn hit_code(hit: Option<Hit>) -> i32 {
+    match hit {
+        Some(Hit::Back) => 1,
+        Some(Hit::ModRow(_)) => 2,
+        Some(Hit::Toggle(_)) => 3,
+        Some(Hit::Cycle(_, _)) => 4,
+        Some(Hit::Step(_, _)) => 5,
+        Some(Hit::Slider(_)) => 6,
+        Some(Hit::Value(_)) => 7,
+        None => 0,
+    }
+}
+
+#[inline(never)]
+unsafe fn capture_touch(menu: &mut Menu, width: i32, height: i32) {
     if width <= 0 || height <= 0 {
         return;
     }
-    let x = read_slot_i32(menu.mouse_x).unwrap_or(-1);
-    let y = read_slot_i32(menu.mouse_y).unwrap_or(-1);
-    let pressed = read_slot_bool(menu.mouse_left).unwrap_or(false);
-    FRAME_PRESSED.store(pressed, Ordering::Relaxed);
-    FRAME_X.store(x, Ordering::Relaxed);
-    FRAME_Y.store(y, Ordering::Relaxed);
+    let (x, y, pressed) = current_touch().unwrap_or((
+        FRAME_X.load(Ordering::Relaxed),
+        FRAME_Y.load(Ordering::Relaxed),
+        FRAME_PRESSED.load(Ordering::Relaxed),
+    ));
 
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let edge = pressed && !menu.ui.press_prev;
@@ -1224,7 +1634,18 @@ unsafe fn capture_touch() {
     let mut swallow = false;
 
     if !open {
+        if edge {
+            // No allocation here: formatting or allocating inside the draw prefix
+            // has crashed the game before (the managed heap is not in a safe state).
+            LAST_PRESS_X.store(x, Ordering::Relaxed);
+            LAST_PRESS_Y.store(y, Ordering::Relaxed);
+            LAST_PRESS_HIT.store(touch.contains(x, y) as i32, Ordering::Relaxed);
+            LAST_PRESS_NEW.store(true, Ordering::Relaxed);
+        }
         if edge && touch.contains(x, y) {
+            ENTRY_ARMED.store(true, Ordering::Relaxed);
+        }
+        if release && ENTRY_ARMED.swap(false, Ordering::Relaxed) && touch.contains(x, y) {
             PANEL_OPEN.store(true, Ordering::Relaxed);
             menu.ui.screen = Some(Screen::Mods);
             menu.ui.scroll = 0.0;
@@ -1233,8 +1654,20 @@ unsafe fn capture_touch() {
         if touch.contains(x, y) {
             swallow = true;
         }
+        if release && !touch.contains(x, y) {
+            LAST_PRESS_HIT.store(-1, Ordering::Relaxed);
+            LAST_PRESS_NEW.store(true, Ordering::Relaxed);
+        }
         if swallow {
             set_mouse_left(false);
+        }
+        let held = HELD_FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+        if pressed && held == 3 {
+            HELD_FRAMES.store(u32::MAX as usize, Ordering::Relaxed);
+            trace_line("input: mouseLeft stayed true for 3 frames");
+        }
+        if !pressed && held != u32::MAX as usize {
+            HELD_FRAMES.store(0, Ordering::Relaxed);
         }
         menu.ui.press_prev = pressed;
         return;
@@ -1245,44 +1678,17 @@ unsafe fn capture_touch() {
         swallow = true;
     }
 
-    // Numeric keypad owns every touch while it is open.
-    if let Some((row_index, buffer)) = menu.ui.keypad.clone() {
-        swallow = true;
-        if edge {
-            for (rect, label) in keypad_keys(keypad_rect(width, height)) {
-                if !rect.contains(x, y) {
-                    continue;
-                }
-                match label {
-                    "取消" => menu.ui.keypad = None,
-                    "清除" => menu.ui.keypad = Some((row_index, String::new())),
-                    "确定" => {
-                        if let Ok(parsed) = buffer.parse::<i64>() {
-                            if let Some(Screen::Detail(entry_index)) = menu.ui.screen {
-                                if let Some(entry) = menu.mods.get_mut(entry_index) {
-                                    if let Some(row) = entry.rows.get_mut(row_index) {
-                                        row.set_int(parsed);
-                                        save_row(&entry.dir, row);
-                                    }
-                                }
-                            }
-                        }
-                        menu.ui.keypad = None;
-                    }
-                    digit => {
-                        if buffer.len() < 6 {
-                            menu.ui.keypad = Some((row_index, format!("{buffer}{digit}")));
-                        }
-                    }
-                }
-                break;
+    // While the system keyboard is up it owns every touch; the value lands when
+    // the keyboard reports done/cancel.
+    if menu.ui.ime.is_some() {
+        poll_ime(menu);
+        if menu.ui.ime.is_some() {
+            if swallow {
+                set_mouse_left(false);
             }
+            menu.ui.press_prev = pressed;
+            return;
         }
-        if swallow {
-            set_mouse_left(false);
-        }
-        menu.ui.press_prev = pressed;
-        return;
     }
 
     let content = content_rect(panel);
@@ -1298,29 +1704,14 @@ unsafe fn capture_touch() {
         let hit = hit_test(menu, x, y);
         LAST_PRESS_X.store(x, Ordering::Relaxed);
         LAST_PRESS_Y.store(y, Ordering::Relaxed);
-        LAST_PRESS_HIT.store(
-            match hit {
-                Some(Hit::Back) => 1,
-                Some(Hit::ModRow(_)) => 2,
-                Some(Hit::Toggle(_)) => 3,
-                Some(Hit::Cycle(_, _)) => 4,
-                Some(Hit::Step(_, _)) => 5,
-                Some(Hit::Slider(_)) => 6,
-                Some(Hit::Value(_)) => 7,
-                None => 0,
-            },
-            Ordering::Relaxed,
-        );
+        LAST_PRESS_HIT.store(hit_code(hit), Ordering::Relaxed);
         LAST_PRESS_NEW.store(true, Ordering::Relaxed);
         menu.ui.press_pos = Some((x, y));
-        menu.ui.press_hit = hit;
+        menu.ui.press_hit = if panel.contains(x, y) { hit } else { None };
         menu.ui.dragging = false;
         if let Some(Hit::Slider(index)) = hit {
             menu.ui.slider = Some(index);
             apply_slider(menu, index, x);
-        }
-        if !panel.contains(x, y) {
-            menu.ui.press_hit = None;
         }
     } else if pressed {
         if let (Some(index), Some((_, last_y))) = (menu.ui.slider, menu.ui.press_pos) {
@@ -1328,8 +1719,7 @@ unsafe fn capture_touch() {
             menu.ui.press_pos = Some((x, last_y));
         } else if let Some((last_x, last_y)) = menu.ui.press_pos {
             let dy = y - last_y;
-            let dx = x - last_x;
-            if menu.ui.dragging || dy.abs() > 6 || dx.abs() > 6 {
+            if menu.ui.dragging || (x - last_x).abs() > 6 || dy.abs() > 6 {
                 menu.ui.dragging = true;
                 menu.ui.scroll = (menu.ui.scroll - dy as f32).clamp(0.0, max_scroll);
                 menu.ui.press_pos = Some((x, y));
@@ -1337,46 +1727,41 @@ unsafe fn capture_touch() {
         }
     }
 
+    // Lifting the finger is what commits a tap: a control only fires when the
+    // gesture stayed put, so a swipe that scrolls the list never presses a row.
     if release {
-        let tapped = menu
-            .ui
-            .press_pos
-            .map(|(px, py)| (px - x).abs() + (py - y).abs() < 10)
-            .unwrap_or(false);
-        if !menu.ui.dragging && tapped {
-            match menu.ui.press_hit {
-                Some(Hit::Back) => {
-                    match menu.ui.screen.unwrap_or(Screen::Mods) {
-                        Screen::Detail(_) => menu.ui.screen = Some(Screen::Mods),
-                        Screen::Mods => PANEL_OPEN.store(false, Ordering::Relaxed),
+        if !menu.ui.dragging {
+            if let Some(hit) = menu.ui.press_hit {
+                match hit {
+                    Hit::Back => {
+                        match menu.ui.screen.unwrap_or(Screen::Mods) {
+                            Screen::Detail(_) => menu.ui.screen = Some(Screen::Mods),
+                            Screen::Mods => PANEL_OPEN.store(false, Ordering::Relaxed),
+                        }
+                        menu.ui.scroll = 0.0;
+                        emit("menu_back", 0);
                     }
-                    menu.ui.scroll = 0.0;
-                    emit("menu_back", 0);
+                    Hit::ModRow(index) => {
+                        menu.ui.screen = Some(Screen::Detail(index));
+                        menu.ui.scroll = 0.0;
+                        emit("menu_mod_open", 0);
+                    }
+                    Hit::Toggle(index) => change_row(menu, index, |row| row.toggle()),
+                    Hit::Cycle(index, direction) => {
+                        change_row(menu, index, |row| row.cycle(direction))
+                    }
+                    Hit::Step(index, direction) => {
+                        change_row(menu, index, |row| row.step_by(direction))
+                    }
+                    Hit::Value(index) => PENDING_IME.store(index as i32, Ordering::Relaxed),
+                    Hit::Slider(_) => {}
                 }
-                Some(Hit::ModRow(index)) => {
-                    menu.ui.screen = Some(Screen::Detail(index));
-                    menu.ui.scroll = 0.0;
-                    emit("menu_mod_open", 0);
-                }
-                Some(Hit::Toggle(index)) => {
-                    change_row(menu, index, |row| row.toggle());
-                }
-                Some(Hit::Cycle(index, direction)) => {
-                    change_row(menu, index, |row| row.cycle(direction));
-                }
-                Some(Hit::Step(index, direction)) => {
-                    change_row(menu, index, |row| row.step_by(direction));
-                }
-                Some(Hit::Value(index)) => {
-                    menu.ui.keypad = Some((index, String::new()));
-                }
-                Some(Hit::Slider(_)) | None => {}
             }
         }
         if let (Some(index), Some(Screen::Detail(entry_index))) = (menu.ui.slider, menu.ui.screen) {
             if let Some(entry) = menu.mods.get_mut(entry_index) {
                 if let Some(row) = entry.rows.get(index) {
-                    save_row(&entry.dir, row);
+                    save_row_async(entry.dir.clone(), row.clone());
                 }
             }
         }
@@ -1386,14 +1771,15 @@ unsafe fn capture_touch() {
         menu.ui.dragging = false;
     }
 
-    if swallow {
-        set_mouse_left(false);
-    }
     menu.ui.press_prev = pressed;
-    warm_texts(menu);
+    let signature = warm_signature(menu);
+    if WARM_SIG.swap(signature, Ordering::Relaxed) != signature {
+        warm_texts(menu);
+    }
 }
 
 /// Applies an edit to one row of the open mod and writes it back.
+#[inline(never)]
 fn change_row(menu: &mut Menu, index: usize, edit: impl FnOnce(&mut Row)) {
     let Some(Screen::Detail(entry_index)) = menu.ui.screen else {
         return;
@@ -1405,7 +1791,7 @@ fn change_row(menu: &mut Menu, index: usize, edit: impl FnOnce(&mut Row)) {
         return;
     };
     edit(row);
-    save_row(&entry.dir, row);
+    save_row_async(entry.dir.clone(), row.clone());
 }
 
 fn screen_name(screen: Option<Screen>) -> &'static str {
@@ -1444,7 +1830,41 @@ unsafe fn text_handle(menu: &mut Menu, text: &str) -> Option<Handle> {
     Some(handle)
 }
 
+/// Cheap fingerprint of everything the panel can show.
+fn warm_signature(menu: &Menu) -> u64 {
+    fn mix(hash: &mut u64, value: u64) {
+        *hash ^= value;
+        *hash = hash.wrapping_mul(1099511628211);
+    }
+    let mut hash: u64 = 1469598103934665603;
+    let screen = match menu.ui.screen {
+        Some(Screen::Mods) => 1,
+        Some(Screen::Detail(index)) => 2 + index as u64,
+        None => 3,
+    };
+    mix(&mut hash, screen);
+    mix(&mut hash, menu.mods.len() as u64);
+    for entry in &menu.mods {
+        mix(&mut hash, entry.rows.len() as u64);
+        for row in &entry.rows {
+            match &row.value {
+                crate::config::Value::Bool(value) => mix(&mut hash, (*value as u64) << 1),
+                crate::config::Value::Int(value) => mix(&mut hash, (*value as u64) ^ 0x1000_0000),
+                crate::config::Value::Enum(value) => {
+                    mix(&mut hash, 0x2000_0000);
+                    mix(&mut hash, value.len() as u64);
+                }
+            }
+        }
+    }
+    hash
+}
+
+static WARM_SIG: AtomicU64 = AtomicU64::new(0);
+static ENTRY_ARMED: AtomicBool = AtomicBool::new(false);
+
 /// Creates every string the panel will want, outside of the draw callback.
+#[inline(never)]
 unsafe fn warm_texts(menu: &mut Menu) {
     let mut wanted: Vec<String> = vec![
         "模组设置".to_owned(),
@@ -1509,6 +1929,20 @@ unsafe fn draw_menu() {
             batch, handle, x as f32, y as f32, colour, scale, anchor, 0.5, -1,
         );
     };
+    {
+        static LAST: AtomicI64 = AtomicI64::new(i64::MIN);
+        let key = ((FRAME_X.load(Ordering::Relaxed) as i64) << 32)
+            | (FRAME_Y.load(Ordering::Relaxed) as i64 & 0xffff_ffff);
+        if LAST.swap(key, Ordering::Relaxed) != key {
+            trace_line(&format!(
+                "touch x={} y={} pressed={}",
+                FRAME_X.load(Ordering::Relaxed),
+                FRAME_Y.load(Ordering::Relaxed),
+                FRAME_PRESSED.load(Ordering::Relaxed) as i32
+            ));
+        }
+    }
+    capture_touch(menu, width, height);
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let entry = settings_entry(width, height);
     if DRAW_TRACES.fetch_add(1, Ordering::Relaxed) < 6 {
@@ -1565,36 +1999,30 @@ unsafe fn draw_menu() {
     }
 
     let panel = panel_rect(width, height);
-    if !VANILLA_DUMPED.swap(true, Ordering::Relaxed) {
-        let instance = PAUSE_INSTANCE.load(Ordering::Relaxed) as Handle;
-        let list_field = LIST_FIELD.load(Ordering::Relaxed) as Handle;
-        let items_field = ITEMS_FIELD.load(Ordering::Relaxed) as Handle;
-        let location_field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
-        let scale_field = SCALE_FIELD.load(Ordering::Relaxed) as Handle;
-        if !instance.is_null() && !list_field.is_null() {
-            if let Some(list) = read_value::<Handle>(list_field, instance) {
-                if let Some(items) = read_value::<Handle>(items_field, list) {
-                    if let (Some(length), Some(at)) =
-                        (super::patchlib_array_length, super::patchlib_array_at)
-                    {
-                        let count = length(items);
-                        trace_line(&format!("vanilla: {count} items"));
-                        for index in 0..count.min(12) {
-                            let mut item: Handle = ptr::null_mut();
-                            if !at(items, index, item) {
-                                continue;
-                            }
-                            let element = (&raw mut item).cast::<u8>() as Handle;
-                            let location = read_value::<[f32; 2]>(location_field, element)
-                                .unwrap_or([-1.0, -1.0]);
-                            let scale = read_value::<f32>(scale_field, element).unwrap_or(-1.0);
-                            trace_line(&format!(
-                                "vanilla: item {index} at {:.1},{:.1} scale {:.2}",
-                                location[0], location[1], scale
-                            ));
-                        }
-                    }
-                }
+    {
+        let content = content_rect(panel);
+        let row_h = row_height(panel);
+        let row_tex = ensure_row_tex(menu.create_tex, content.w, row_h - 6);
+        let textures = [
+            menu.panel_tex,
+            menu.track_tex,
+            menu.fill_tex,
+            menu.icon,
+            row_tex,
+        ];
+        for texture in textures {
+            if !texture.is_null() {
+                (menu.draw_rect)(
+                    batch,
+                    texture,
+                    Rect {
+                        x: -1000,
+                        y: -1000,
+                        w: 1,
+                        h: 1,
+                    },
+                    WHITE,
+                );
             }
         }
     }
@@ -1700,6 +2128,7 @@ unsafe fn draw_menu() {
                 .iter()
                 .map(|entry| (entry.name(), format!("{} 项 >", entry.rows.len())))
                 .collect();
+            let mut visible: Vec<(i32, String, String)> = Vec::new();
             let mut y = content.y - scroll as i32;
             for (name, count) in entries.iter() {
                 if (y + row_h) < content.y {
@@ -1709,35 +2138,44 @@ unsafe fn draw_menu() {
                 if y > content.y + content.h {
                     break;
                 }
+                visible.push((y, name.clone(), count.clone()));
+                y += row_h;
+            }
+            // Two passes on purpose: every tile goes down first, then every label.
+            // Drawing a label between two tiles is what made the text look washed
+            // out - the next tile lands on top of it in the same batch.
+            for (row_y, _, _) in &visible {
                 let row_tex = ensure_row_tex(menu.create_tex, content.w, row_h - 6);
                 if !row_tex.is_null() {
-                    paint(row_tex, content.x, y, content.w, row_h - 6);
+                    paint(row_tex, content.x, *row_y, content.w, row_h - 6);
                 }
-                if let Some(handle) = cached_text(menu, name) {
+            }
+            for (row_y, name, count) in &visible {
+                if let Some(handle) = text_handle(menu, name) {
                     text(
                         handle,
-                        content.x + 14,
-                        y + (row_h - 6) / 2,
-                        1.05,
+                        content.x + 16,
+                        *row_y + (row_h - 6) / 2,
+                        1.0,
                         0.0,
-                        ROW_TEXT,
+                        WHITE,
                     );
                 }
-                if let Some(handle) = cached_text(menu, count) {
+                if let Some(handle) = text_handle(menu, count) {
                     text(
                         handle,
-                        content.x + content.w - 14,
-                        y + (row_h - 6) / 2,
-                        0.9,
+                        content.x + content.w - 16,
+                        *row_y + (row_h - 6) / 2,
+                        0.95,
                         1.0,
                         VALUE_TEXT,
                     );
                 }
-                y += row_h;
             }
         }
         Screen::Detail(index) => {
-            let rows: Vec<(String, String, RowKind, f32)> = menu
+            trace_line(&format!("detail: draw start index={}", index));
+            let rows: Vec<(String, String, RowKind, f32, u8)> = menu
                 .mods
                 .get(index)
                 .map(|entry| {
@@ -1750,13 +2188,16 @@ unsafe fn draw_menu() {
                                 row.shown(),
                                 row.kind.clone(),
                                 row.fraction(),
+                                control_mask(row),
                             )
                         })
                         .collect()
                 })
                 .unwrap_or_default();
+            trace_line(&format!("detail: rows built n={}", rows.len()));
             let mut y = content.y - scroll as i32;
-            for (label, shown, kind, fraction) in rows.iter() {
+            for (row_index, (label, shown, kind, fraction, mask)) in rows.iter().enumerate() {
+                trace_line(&format!("detail: row {} y={}", row_index, y));
                 if (y + row_h) < content.y {
                     y += row_h;
                     continue;
@@ -1768,15 +2209,8 @@ unsafe fn draw_menu() {
                 if !row_tex.is_null() {
                     paint(row_tex, content.x, y, content.w, row_h - 6);
                 }
-                if let Some(handle) = cached_text(menu, label) {
-                    text(
-                        handle,
-                        content.x + 14,
-                        y + (row_h - 6) / 2,
-                        1.0,
-                        0.0,
-                        ROW_TEXT,
-                    );
+                if let Some(handle) = text_handle(menu, label) {
+                    text(handle, content.x + 16, y + (row_h - 6) / 2, 1.0, 0.0, WHITE);
                 }
                 let right = content.x + content.w - 20;
                 match kind {
@@ -1800,42 +2234,46 @@ unsafe fn draw_menu() {
                                 VALUE_TEXT,
                             );
                         }
-                        let btn = 20;
-                        let minus = (right - 118, y + (row_h - 6 - btn) / 2, btn, btn);
-                        let plus = (right - btn, minus.1, btn, btn);
-                        paint(menu.track_tex, minus.0, minus.1, btn, btn);
-                        paint(menu.track_tex, plus.0, plus.1, btn, btn);
-                        if let Some(handle) = cached_text(menu, "−") {
-                            text(
-                                handle,
-                                minus.0 + btn / 2,
-                                minus.1 + btn / 2,
-                                0.95,
-                                0.5,
-                                ROW_TEXT,
+                        if mask & MASK_STEPPER != 0 {
+                            let btn = 20;
+                            let minus = (right - 118, y + (row_h - 6 - btn) / 2, btn, btn);
+                            let plus = (right - btn, minus.1, btn, btn);
+                            paint(menu.track_tex, minus.0, minus.1, btn, btn);
+                            paint(menu.track_tex, plus.0, plus.1, btn, btn);
+                            if let Some(handle) = cached_text(menu, "−") {
+                                text(
+                                    handle,
+                                    minus.0 + btn / 2,
+                                    minus.1 + btn / 2,
+                                    0.95,
+                                    0.5,
+                                    ROW_TEXT,
+                                );
+                            }
+                            if let Some(handle) = cached_text(menu, "+") {
+                                text(
+                                    handle,
+                                    plus.0 + btn / 2,
+                                    plus.1 + btn / 2,
+                                    0.95,
+                                    0.5,
+                                    ROW_TEXT,
+                                );
+                            }
+                        }
+                        if mask & MASK_SLIDER != 0 {
+                            let track_y = y + row_h - 12;
+                            paint(menu.track_tex, content.x + 12, track_y, content.w - 120, 6);
+                            let filled = ((content.w - 120) as f32 * fraction) as i32;
+                            paint(menu.fill_tex, content.x + 12, track_y, filled.max(2), 6);
+                            paint(
+                                menu.fill_tex,
+                                content.x + 12 + filled.max(2) - 4,
+                                track_y - 3,
+                                8,
+                                12,
                             );
                         }
-                        if let Some(handle) = cached_text(menu, "+") {
-                            text(
-                                handle,
-                                plus.0 + btn / 2,
-                                plus.1 + btn / 2,
-                                0.95,
-                                0.5,
-                                ROW_TEXT,
-                            );
-                        }
-                        let track_y = y + row_h - 12;
-                        paint(menu.track_tex, content.x + 12, track_y, content.w - 120, 6);
-                        let filled = ((content.w - 120) as f32 * fraction) as i32;
-                        paint(menu.fill_tex, content.x + 12, track_y, filled.max(2), 6);
-                        paint(
-                            menu.fill_tex,
-                            content.x + 12 + filled.max(2) - 4,
-                            track_y - 3,
-                            8,
-                            12,
-                        );
                     }
                     RowKind::Enum(_) => {
                         if let Some(handle) = cached_text(menu, shown) {
@@ -1864,21 +2302,6 @@ unsafe fn draw_menu() {
     if DRAW_TRACES.load(Ordering::Relaxed) <= 6 {
         trace_line("draw: content done");
     }
-    // Debug overlay: mark the finger position and outline the hit areas so a
-    // screenshot shows whether drawing and touch share one coordinate space.
-    {
-        let mx = FRAME_X.load(Ordering::Relaxed);
-        let my = FRAME_Y.load(Ordering::Relaxed);
-        if mx >= 0 && my >= 0 {
-            paint(menu.fill_tex, mx - 12, my - 1, 24, 3);
-            paint(menu.fill_tex, mx - 1, my - 12, 3, 24);
-        }
-        let b = back_rect(panel);
-        paint(menu.fill_tex, b.x, b.y, b.w, 2);
-        paint(menu.fill_tex, b.x, b.y + b.h - 2, b.w, 2);
-        paint(menu.fill_tex, b.x, b.y, 2, b.h);
-        paint(menu.fill_tex, b.x + b.w - 2, b.y, 2, b.h);
-    }
     {
         let (track, thumb) = scroll_thumb(panel, total.max(content.h), content.h, scroll);
         paint(menu.track_tex, track.x, track.y, track.w, track.h);
@@ -1887,7 +2310,7 @@ unsafe fn draw_menu() {
         }
     }
 
-    if let Some(handle) = cached_text(menu, "上下拖动可滚动列表") {
+    if let Some(handle) = text_handle(menu, "上下拖动可滚动列表") {
         text(
             handle,
             panel.x + panel.w / 2,
@@ -1898,65 +2321,45 @@ unsafe fn draw_menu() {
         );
     }
 
-    if let Some((_, buffer)) = menu.ui.keypad.clone() {
-        paint(menu.dim_tex, panel.x, panel.y, panel.w, panel.h);
-        let pad = keypad_rect(width, height);
-        paint(menu.panel_tex, pad.x, pad.y, pad.w, pad.h);
-        if let Some(handle) = cached_text(menu, "输入数值") {
-            text(handle, pad.x + pad.w / 2, pad.y - 18, 1.2, 0.5, ROW_TEXT);
-        }
-        let shown = if buffer.is_empty() {
-            "—".to_owned()
-        } else {
-            buffer.clone()
-        };
-        if let Some(handle) = cached_text(menu, &shown) {
-            text(
-                handle,
-                pad.x + pad.w / 2,
-                pad.y + pad.h - 70,
-                1.2,
-                0.5,
-                VALUE_TEXT,
-            );
-        }
-        for (rect, label) in keypad_keys(pad) {
-            let action = matches!(label, "确定" | "取消");
-            paint(
-                if action {
-                    menu.fill_tex
-                } else {
-                    menu.track_tex
-                },
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
-            );
-            if let Some(handle) = cached_text(menu, label) {
-                text(
-                    handle,
-                    rect.x + rect.w / 2,
-                    rect.y + rect.h / 2,
-                    if label.len() > 1 { 0.85 } else { 1.2 },
-                    0.5,
-                    ROW_TEXT,
-                );
-            }
-        }
-    }
     let _ = (mouse_x, mouse_y);
 }
 
 extern "C" fn on_pause_menu_pre(_: Handle, _: *mut Handle, _: *const c_void, _: Handle) -> bool {
+    // Read-only, allocation-free: everything else happens in the post hook, where
+    // the managed heap is safe to touch.
     unsafe {
-        capture_touch();
+        if let Ok(mut guard) = MENU.lock() {
+            if let Some(menu) = guard.as_mut() {
+                let pending = PENDING_IME.swap(-1, Ordering::Relaxed);
+                if pending >= 0 && menu.ui.ime.is_none() {
+                    open_ime(menu, pending as usize);
+                }
+                if let (Some(w), Some(h), Some(x), Some(y), Some(pressed)) = (
+                    read_slot_i32(menu.screen_w),
+                    read_slot_i32(menu.screen_h),
+                    read_slot_i32(menu.mouse_x),
+                    read_slot_i32(menu.mouse_y),
+                    read_slot_bool(menu.mouse_left),
+                ) {
+                    let _ = (w, h);
+                    FRAME_X.store(x, Ordering::Relaxed);
+                    FRAME_Y.store(y, Ordering::Relaxed);
+                    FRAME_PRESSED.store(pressed, Ordering::Relaxed);
+                }
+                // Swallow the pointer *before* the pause menu body reads it. Clearing
+                // from the post hook only is too late: the vanilla rows have already
+                // seen the press by then, which is what "clicks go through" looked like.
+                if PANEL_OPEN.load(Ordering::Relaxed) {
+                    set_mouse_left(false);
+                }
+            }
+        }
     }
     false
 }
 
-extern "C" fn on_pause_menu_post(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
-    PAUSE_INSTANCE.store(object as usize, Ordering::Relaxed);
+extern "C" fn on_pause_menu_post(instance: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
+    PAUSE_INSTANCE.store(instance as usize, Ordering::Relaxed);
     unsafe {
         if in_main_menu() {
             reset_menu("world unloaded");
@@ -1975,6 +2378,7 @@ extern "C" fn on_pause_menu_post(_: Handle, object: *mut Handle, _: Handle, _: *
                 }
             }
         }
+        dump_vanilla_layout();
         draw_menu()
     }
 }
@@ -2052,6 +2456,17 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         let _ = crate::write_log(logs_dir, 2, message.as_ptr(), message.len());
     };
     trace("probe: install_once reached");
+    resolve_touch_api();
+    resolve_ime();
+    trace(&format!(
+        "probe: touch api instance={} num={} get={} pos={} down={} adjust={}",
+        CM_INSTANCE_FIELD.load(Ordering::Relaxed) != 0,
+        CM_NUM_METHOD.load(Ordering::Relaxed) != 0,
+        CM_GET_METHOD.load(Ordering::Relaxed) != 0,
+        CURSOR_POS_FIELD.load(Ordering::Relaxed) != 0,
+        CURSOR_DOWN_FIELD.load(Ordering::Relaxed) != 0,
+        ADJUST_SCREEN_METHOD.load(Ordering::Relaxed) != 0,
+    ));
     // A Rust panic unwinds through the FFI frames and takes the game down with
     // it, so leave the panic message in logcat before anything else runs.
     let log_dir = logs_dir as usize;

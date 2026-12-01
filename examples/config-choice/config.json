@@ -1,8 +1,37 @@
 {
   "schema_version": 1,
   "settings": [
-    { "key": "mode", "label": "模式", "type": "enum", "default": "normal",
-      "options": [ { "key": "fast", "label": "快速" }, { "key": "normal", "label": "普通" }, { "key": "heavy", "label": "重击" } ] },
-    { "key": "shiny", "label": "发光", "type": "bool", "default": true }
+    {
+      "key": "mode",
+      "label": "模式",
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "key": "fast",
+          "label": "快速"
+        },
+        {
+          "key": "normal",
+          "label": "普通"
+        },
+        {
+          "key": "heavy",
+          "label": "重击"
+        }
+      ],
+      "control": [
+        "cycle"
+      ]
+    },
+    {
+      "key": "shiny",
+      "label": "发光",
+      "type": "bool",
+      "default": true,
+      "control": [
+        "switch"
+      ]
+    }
   ]
 }

@@ -20,6 +20,15 @@
 
 ## 未发布
 
+### 配置控件声明
+
+- `config.json` 支持可选的 `control` 字段：bool 用 `checkbox`/`switch`/`segmented`，
+  int 用 `stepper`/`slider`/`keypad`（可组合），enum 用 `cycle`/`dropdown`/`segmented`；
+  不写就用默认组合。控件名未知报 `unknown_control`，控件与类型不匹配报 `type_mismatch`。
+- 游戏内的模组设置面板按作者声明的控件显示：只声明 `keypad` 的项不再画滑条，
+  只声明 `stepper` 的项不再画滑条。
+- 新增 `docs/config.md`：声明格式、`control` 取值表、生效值与读取规则。
+
 ### 仓库（不影响加载器行为）
 
 - 补齐开源发布需要的东西：`ROADMAP.md`、`CONTRIBUTING.md`、`SECURITY.md`、
