@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "settings": [
+    {
+      "key": "power",
+      "label": "力度",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "control": [
+        "slider",
+        "stepper"
+      ]
+    },
+    {
+      "key": "mode",
+      "label": "模式",
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "key": "fast",
+          "label": "迅捷"
+        },
+        {
+          "key": "normal",
+          "label": "均衡"
+        },
+        {
+          "key": "heavy",
+          "label": "重击"
+        }
+      ],
+      "control": [
+        "cycle"
+      ]
+    },
+    {
+      "key": "verbose",
+      "label": "详细日志",
+      "type": "bool",
+      "default": false,
+      "control": [
+        "switch"
+      ]
+    }
+  ]
+}

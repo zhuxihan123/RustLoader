@@ -53,6 +53,7 @@ members = [
     "examples/config-basics",
     "examples/config-blast",
     "examples/config-choice",
+    "examples/yuanshen",
     "examples/declarative-weapon",
     "examples/api-selftest",
 ]
