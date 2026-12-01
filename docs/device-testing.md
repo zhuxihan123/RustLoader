@@ -90,7 +90,7 @@ if log_check!(context, "supports_item", context.supports(Feature::Item)) { /* ..
 - 日志格式：`SELFTEST case=<名字> status=PASS|FAIL`，最后一行 `SELFTEST SUMMARY passed=N failed=M`。
 - 任意 FAIL 时 `init` 应返回 `Err`，加载器会回滚本次注册。
 - `tools/triage_log.py --strict` 把 FAIL 判红，`--summary-only` 末尾会带 `selftest_passed` / `selftest_failed`。
-- 现成样例：`examples/api-selftest`（六个 case，覆盖能力协商、物品、弹幕、绑定、配方）。
+- 自测电池：SDK 的 `log_check!` 打印 PASS/FAIL（覆盖能力协商、物品、弹幕、绑定、配方）。
 - 真机跑法：安装该示例 → 启动游戏 → `python tools/device-test.ps1 -ModId zhuxihan123.rustloader.test.selftest`。
 
 ## 一次测试卡要记录的东西
@@ -111,7 +111,7 @@ if log_check!(context, "supports_item", context.supports(Feature::Item)) { /* ..
 | 项目 | 预期 | 排查入口 |
 | --- | --- | --- |
 | 靛蓝链球 | 长按绕角色旋转，松手朝准心抛出，到尽头或撞墙回收 | `src/player_projectile.rs` 的 `update`/`tile_contact`/`chain_ends`；日志 `Flail started spinning`、`Flail released` |
-| 靛蓝回旋镖 | 抛出时手上不再有模型，飞回 | `examples/api-combat/src/lib.rs` 已设 `hide_item`；看 `src/item_combat.rs` 的 `noUseGraphic` |
+| 靛蓝回旋镖 | 抛出时手上不再有模型，飞回 | 看 `src/item_combat.rs` 的 `noUseGraphic` |
 | 靛蓝光束杖 | 按住可见、耗蓝；中段命中远处敌人持续扣血；松手/缺蓝停止 | `beam_hits`/`beam_draw`；日志 `Player beam started`、`Player beam hit NPC` |
 | 靛蓝蓄力杖 | 弹幕停在身前，松手飞出，长按约一秒伤害更高 | 日志 `Charge projectile started`、`Charge projectile released: … ticks, damage …` |
 

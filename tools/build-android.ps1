@@ -51,15 +51,6 @@ try {
     if ($OutputDir) { $outputArgs.OutputDir = $OutputDir }
     if ($KernelLib) { $packArgs.KernelLib = $KernelLib }
     & .\tools\package-android.ps1 @packArgs @outputArgs
-    & .\tools\package-android.ps1 @outputArgs -ModDir examples/stack-weapon `
-        -ModLib target/aarch64-linux-android/release/libstack_weapon.so `
-        -ModOutput StarStack-android-arm64.zip
-    foreach ($testMod in 'api-lifecycle', 'api-recipe', 'api-failure', 'api-npc', 'api-boss', 'api-town', 'api-natural', 'api-segment', 'api-laser', 'api-grid', 'api-twins', 'api-twin-member', 'api-event', 'api-event-nowave', 'api-event-dawn', 'api-item', 'api-combat', 'api-selftest', 'declarative-weapon', 'api-throw', 'api-rollback-check') {
-        $testLibrary = $testMod.Replace('-', '_')
-        & .\tools\package-android.ps1 @outputArgs -ModDir "examples/$testMod" `
-            -ModLib "target/aarch64-linux-android/release/lib$testLibrary.so" `
-            -ModOutput "RustLoader-$testMod-android-arm64.zip"
-    }
 } finally {
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $previousLinker
     Pop-Location

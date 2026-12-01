@@ -1,7 +1,7 @@
 """生成 declarative-weapon 示例用的 8 位 RGBA PNG。
 
 用法（仓库根目录）：
-  python tools/make_demo_png.py examples/declarative-weapon
+  python tools/make_demo_png.py <mod-dir>
 生成的图写到 <示例目录>/assets/*.png，随后用 tools/modc.py build 转成 .rgba。
 """
 
@@ -66,4 +66,4 @@ def main(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1] if len(sys.argv) > 1 else "examples/declarative-weapon"))
+    main(Path(sys.argv[1]))

@@ -16,8 +16,7 @@ reading the SDK source rather than a hand-maintained table:
                           is that method's gate
 
 Usage:
-    python tools/check_abi.py                 # every examples/* with rustmod.json
-    python tools/check_abi.py examples/api-throw
+    python tools/check_abi.py                 # every mod dir passed on the command line
 """
 
 from __future__ import annotations
@@ -127,7 +126,8 @@ def main(argv: list[str]) -> int:
     if argv:
         targets = [Path(arg) for arg in argv]
     else:
-        targets = sorted(p.parent for p in (ROOT / "examples").glob("*/rustmod.json"))
+        print("check_abi: 没有指定 mod 目录（删除了 examples/，需显式传目录）")
+        return 0
 
     problems: list[str] = []
     for target in targets:

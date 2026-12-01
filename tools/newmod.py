@@ -250,7 +250,7 @@ def main(argv: list[str]) -> int:
         except Exception:
             pass
     parser = argparse.ArgumentParser(prog="newmod")
-    parser.add_argument("dir", help="目标目录，例如 examples/my-mod")
+    parser.add_argument("dir", help="目标目录，例如 my-mod")
     parser.add_argument("--id", required=True, help="包 ID，例如 example.my_mod")
     parser.add_argument("--name", help="游戏里显示的名字，默认取目录名")
     parser.add_argument("--declarative", action="store_true", help="生成 mod.toml 数据模板")

@@ -21,7 +21,7 @@
 ```
 
 1. **读能力表**：`docs/capabilities.json`，确认要用的方法存在、ABI 够。
-2. **找最近示例**：`examples/api-*` 里挑一个结构最接近的，复制而不是从零写。
+2. **找最近示例**：从 `tools/newmod.py` 生成的模板起步，挑一个结构最接近的参考写法。
 3. **改代码**：只改 `init`/`cleanup` 和对应的注册块，不动导出宏。
 4. **`cargo check`**：先 `cargo check -p <你的crate>`，再 `cargo check --workspace --all-targets`。
 5. **真机验证**：打包、安装、抓 `rustloader.log`；对照 [errors.md](errors.md)。
@@ -61,7 +61,7 @@ if !log_check!(context, "supports_item", items_ok) {
 
 - 日志行固定为 `SELFTEST case=<名字> status=PASS|FAIL`，末尾打 `SELFTEST SUMMARY passed=N failed=M`。
 - 断言失败就 `return Err(..)`，别继续注册（加载器会回滚）。
-- 现成样例：`examples/api-selftest`；日志分诊见 [device-testing.md](device-testing.md)。
+- 日志分诊见 [device-testing.md](device-testing.md)。
 
 ## 开放度：三层 API
 
@@ -93,7 +93,7 @@ if !log_check!(context, "supports_item", items_ok) {
 | `invalid recipe: count must be >= 1` 之类 | 字段非法 | 按报错里的字段名改 |
 | 加载时报 `requires RustLoader SDK ABI N, but the host provides ABI M` | 清单的 `api_version` 比代码所需低 | 跑 `python tools/check_abi.py <mod 目录>`，它按 SDK 源码算出代码需要的最低 ABI |
 
-打包前跑一次 `python tools/check_abi.py`（会扫描 `examples/` 下所有 `rustmod.json`）：
+打包前跑一次 `python tools/check_abi.py <mod目录>`（校验清单 ABI 与代码所需能力）：
 清单 `api_version` 低于代码实际调用所需 ABI 时它直接报错并指出是哪个调用。
 `tools/check.ps1` 已经把它接进自检，所以"清单写 4、代码调 ABI 24 能力"这种假故障
 不需要再靠猜。
@@ -107,7 +107,7 @@ if !log_check!(context, "supports_item", items_ok) {
 - sdk/src/lib.rs      mod 作者唯一需要依赖的 API
 - sdk/src/error.rs    ModError / Feature / ModResult
 - docs/capabilities.json  能力表（方法 → 最低 ABI）
-- examples/api-*      可复制的示例
+
 
 工作规则：
 1. 先读 docs/ai-authoring.md 和 docs/capabilities.json。

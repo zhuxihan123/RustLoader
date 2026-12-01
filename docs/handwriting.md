@@ -1,7 +1,7 @@
 # 手写 mod 指南（不依赖 AI，也不依赖数据模板）
 
 声明式 `mod.toml` 只覆盖"数据能描述"的部分；只要需要状态、计时、命中效果、AI 回调，
-就得手写 Rust。这份指南给手写的人，路线和 AI 用的是同一套（见 [AGENTS.md](../AGENTS.md)），
+就得手写 Rust。这份指南给手写的人。
 区别只是节奏由你自己掌握。
 
 ## 1. 什么时候手写
@@ -16,8 +16,8 @@
 ## 2. 骨架
 
 ```powershell
-python tools/newmod.py examples/my-mod --id example.my_mod
-cd examples/my-mod
+python tools/newmod.py my-mod --id example.my_mod
+cd my-mod
 cargo check
 ```
 
@@ -48,7 +48,7 @@ fn init(context: &Context<'_>) -> InitResult {
         tooltip: Some(c"合成材料"),
         width: 16,
         height: 16,
-        rgba: &sprite(c"shard"),          // 见 examples/api-item 的 sprite()
+        rgba: &sprite(c"shard"),          // 见 SDK 文档的 sprite()
         options: ItemOptions {
             max_stack: 99,
             material: true,
@@ -72,7 +72,7 @@ fn cleanup(_context: &Context<'_>) {}
 export_mod!(init, cleanup);
 ```
 
-完整版本见 `examples/api-item/src/lib.rs`。`None` 的 station 表示徒手；
+`None` 的 station 表示徒手；
 工作台是 `Some(18)`（图格 ID，不是物品 ID）。
 
 ## 4. 武器 + 自定义弹幕
@@ -167,7 +167,7 @@ IDE 里装 rust-analyzer，补全和跳转对 `Context` 方法都有效。
 
 - 人类负责：目标、取舍、真机手感、代码 review。
 - AI 负责：批量改、补注册、写文档、跑 `cargo check` 修类型。
-- 同一份代码两边都能改；规则写在 [AGENTS.md](../AGENTS.md)，不要另起一份"AI 专用代码"。
+- 同一份代码两边都能改。
 - 给 AI 的 prompt 里直接贴：`cargo check` 报错原文 + `docs/capabilities.json` 里相关条目。
 
 ## 9. 风格建议

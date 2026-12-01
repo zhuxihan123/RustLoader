@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "goal": "让个人创作者用 AI 写 mod 时尽量少出错，同时保证性能；验收以真机为准，电脑工具只减少手工；不急于发布，先冻结破坏性变更、打磨到创作者不需要反复适配",
+  "goal": "让个人创作者写 mod 时尽量少出错，同时保证性能；验收以真机为准，电脑工具只减少手工；不急于发布，先冻结破坏性变更、打磨到创作者不需要反复适配",
   "required_for_release": [
     "sdk",
     "docs",
@@ -36,13 +36,13 @@
       "id": "device-retest",
       "title": "真机复测 0.1.67 的四个武器",
       "status": "doing",
-      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot；复测脚本与预期标记见 docs/weapon-retest.md，等待一次真机会话覆盖三把。0.1.84 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。 2026-12-01 设备日志确认 0.1.84 启动行与 `Summon item defaults: prefix 0 -> 0, rare 0 -> 1, scale 1 -> 1` 已出现；游戏内六条验收仍待人操作。"
+      "note": "链球：0.1.75 真机确认（扔出→按住悬挂→受重力落地并留在原地→松手抽回→回收时 on_kill 打印 state 4）。0.1.77 起回旋镖/光束杖/蓄力杖改为自算地形碰撞，并给每次主动销毁写了 reason + id/slot，等待一次真机会话覆盖三把。0.1.84 待验：召唤扣 1（Summon item used）、二次召唤 skipped 且不扣、词缀清零日志、短剑 holdStyle/32×32、飞刀 consumed。 2026-12-01 设备日志确认 0.1.84 启动行与 `Summon item defaults: prefix 0 -> 0, rare 0 -> 1, scale 1 -> 1` 已出现；游戏内六条验收仍待人操作。"
     },
     {
       "id": "selftest",
       "title": "自测电池：mod 自己跑用例并打印 PASS/FAIL",
       "status": "done",
-      "note": "SDK 有 log_check!、triage 认 SELFTEST；examples/api-selftest 真机跑出 passed=8 failed=0（物品/弹幕/攻击/绑定/配方全绿）。"
+      "note": "SDK 有 log_check!、triage 认 SELFTEST；自测电池真机跑出 passed=8 failed=0（物品/弹幕/攻击/绑定/配方全绿）。"
     },
     {
       "id": "device-test-tool",
@@ -72,13 +72,13 @@
       "id": "release-notes",
       "title": "版本号统一、发布说明、仓库地址",
       "status": "done",
-      "note": "CHANGELOG 已切到 0.1.84（第一个测试版），check_versions 保证 Cargo/Info/README/loader_info 四处一致；docs/release-notes.md 写好本版范围、装完先看的三行、六条验收、已知问题与回退方式；已打 tag v0.1.84。README 的 CI/协议徽章用相对路径，推到哪个仓库都能直接显示，不需要写死地址。"
+      "note": "check_versions 保证 Cargo/Info/README/loader_info 四处一致；docs/release-notes.md 写好本版范围、装完先看的三行、六条验收、已知问题与回退方式；已打 tag v0.1.84。README 的 CI/协议徽章用相对路径，推到哪个仓库都能直接显示，不需要写死地址。"
     },
     {
       "id": "opensource",
       "title": "可直接开源发布的仓库基础版",
       "status": "done",
-      "note": "README/ROADMAP/CONTRIBUTING/SECURITY/CODE_OF_CONDUCT、issue/PR 模板、CI 三组（Rust、文档与工具、PowerShell 解析）、tag 触发的草稿 Release、tools/release.ps1 一条命令出产物与 SHA256；clippy 清零；文档不再写死本机 adb 路径/端口/序列号。"
+      "note": "README/ROADMAP/CONTRIBUTING/SECURITY、issue/PR 模板、CI 三组（Rust、文档与工具、PowerShell 解析）、tag 触发的草稿 Release、tools/release.ps1 一条命令出产物与 SHA256；clippy 清零；文档不再写死本机 adb 路径/端口/序列号。"
     },
     {
       "id": "kernel-gaps",

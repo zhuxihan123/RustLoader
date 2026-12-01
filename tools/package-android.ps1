@@ -11,7 +11,7 @@ Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
 $root = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $root 'target/aarch64-linux-android/release'
-if (-not $ModDir) { $ModDir = Join-Path $root 'examples/hello' }
+if (-not $ModDir) { throw 'package-android: -ModDir is required (examples/ was removed)' }
 if (-not $ModLib) { $ModLib = Join-Path $release 'libhello.so' }
 $ModDir = (Resolve-Path -LiteralPath $ModDir).Path
 $ModLib = (Resolve-Path -LiteralPath $ModLib).Path

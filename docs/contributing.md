@@ -67,7 +67,7 @@ CI 会用 `--check` 验证没有过期。
 
 ## 5. 示例与打包
 
-1. 在 `examples/api-<能力>/` 加最小示例（复制 `examples/hello`）；
+1. 在 `sdk/` 暴露能力，并写最小用法说明；
 2. 更新 `Info.json` 的 `pkgId/name/version`、`rustmod.json` 的 `api_version`；
 3. 在 `tools/build-android.ps1` 的示例循环里登记。
 
@@ -99,7 +99,7 @@ python tools/gen_capabilities.py --check
 | --- | --- |
 | `sdk:` | `sdk/` 的 API/错误/文档 |
 | `loader:` | `src/` 的注册表、ABI 组装、生命周期 |
-| `example:` | `examples/` 下的示例 |
+
 | `docs:` | `docs/`、README、ROADMAP |
 | `tools:` | 构建/打包/生成脚本 |
 

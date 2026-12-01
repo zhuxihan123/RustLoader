@@ -83,8 +83,8 @@ adb shell "rm -rf $root/mod/<pkgId> $root/private/<pkgId> $root/logs/<pkgId>"
 
 - 安装 = 让 TEF 导入 zip 并写 db；
 - `enables.txt` 只决定"启用/禁用"，不是安装清单；
-- 想全自动安装，要么改 TEF 的 db（不碰），要么让加载器支持 opt-in 的开发目录扫描
-  （见 `docs/proposal-dev-scan.md`）。
+- 想全自动安装，要么改 TEF 的 db（不碰），要么用加载器 opt-in 的开发目录扫描
+  （dev-scan，见下文"开发期安装"一节）。
 
 ## 验收清单
 

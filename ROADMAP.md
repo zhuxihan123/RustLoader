@@ -1,12 +1,12 @@
 # 路线图
 
 这份文件说明"接下来投精力在哪里、为什么不投别的地方"。优先级由使用场景决定：
-**让个人创作者用 AI 写模组时少出错，同时保住性能**。验收以真机为准——电脑侧工具
+**让个人创作者写模组时少出错，同时保住性能**。验收以真机为准——电脑侧工具
 用来减少手工，不替代真机结论。
 
 ## 现在在哪
 
-- Loader **0.1.84**（第一个公开测试版），SDK ABI **25**，Android arm64 单机。
+- Loader 当前版本见 `Cargo.toml`，SDK ABI **25**，Android arm64 单机。
 - 已闭环：物品/武器/弹幕/ NPC / Boss / 事件 / 音效 / 城镇 NPC / 商店的注册与回调；
   ABI 协商与能力门控；失败回滚与隔离区重试；dev-scan 开发期装载；
   声明式 `mod.toml`；日志分诊工具链。
@@ -29,9 +29,9 @@
   断言同 ID 不重跑 init、`cleanup_loader` 返回失败、允许后隔离区清空。
 - **内核缺口**：原版掉落表（概率/条件/专家模式）与把条目加进原版 NPC 商店依赖
   TEFKernel 导出，上游没有就只能报 `kernel lacks ...` 并安全结束。NPC 阶段切换与
-  事件开始条件不在此列：前者用 `set_npc_action` 的 `life`/`state` 自驱
-  （`examples/api-boss`），后者用 `EventRules.can_start`（`examples/api-event-dawn`）。
-  上游一出，按 [contributing.md](docs/contributing.md) 的链路补能力。
+  事件开始条件不在此列：前者用 `set_npc_action` 的 `life`/`state` 自驱，
+  后者用 `EventRules.can_start`。上游一出，按 [contributing.md](docs/contributing.md)
+  的链路补能力。
 - **dev-scan 与 TEF 禁用同 ID 的边界**：现在禁用不走 dev-scan，是已知限制，
   要么做清楚要么写得更清楚。
 
@@ -41,7 +41,6 @@
 - 其他平台（Windows / 其他 Android ABI）——加载器本身与平台无关，
   但每个平台都要单独验证，没有真机就不承诺。
 - 声明式内容层继续加宽：目标是"只填数据就能做出可玩的内容包"。
-- 社区示例与教程：把 `examples/` 里 23 个例子写成能照着改的教程。
 
 ## 明确不追的东西
 

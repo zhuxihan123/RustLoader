@@ -20,3 +20,8 @@ Thumbs.db
 # 本地日志与临时文件
 *.log
 /tmp/
+/_tmp/
+/_ida/
+/native-*/
+/panel-*/
+/slider-*/

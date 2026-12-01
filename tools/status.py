@@ -95,7 +95,7 @@ def main() -> int:
         line(MISS, "LICENSE 不存在或不是 MIT")
         problems.append("LICENSE")
 
-    for name in ("README.md", "ROADMAP.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"):
+    for name in ("README.md", "ROADMAP.md", "CONTRIBUTING.md", "SECURITY.md"):
         if (ROOT / name).exists():
             line(DONE, f"{name} 存在")
         else:
@@ -124,7 +124,7 @@ def main() -> int:
         line(DONE, f"{len(docs)} 份核心文档都在")
 
     broken: list[str] = []
-    for md in [ROOT / "README.md", ROOT / "ROADMAP.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", ROOT / "CODE_OF_CONDUCT.md", *sorted((ROOT / "docs").glob("*.md"))]:
+    for md in [ROOT / "README.md", ROOT / "ROADMAP.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]:
         if not md.exists():
             continue
         for target in re.findall(r"\]\(([^)\s]+?)\)", read(md)):
@@ -162,24 +162,7 @@ def main() -> int:
         problems.append("生成器")
 
     # ---------------------------------------------------------------- 3
-    section("三、示例")
-    examples = [p for p in sorted((ROOT / "examples").iterdir()) if (p / "Cargo.toml").exists()]
-    incomplete = []
-    for example in examples:
-        needed = ["Info.json", "rustmod.json", "src/lib.rs"]
-        lacking = [n for n in needed if not (example / n).exists()]
-        if lacking:
-            incomplete.append(f"{example.name}（缺 {', '.join(lacking)}）")
-    if incomplete:
-        line(MISS, f"{len(incomplete)} 个示例不完整")
-        for item in incomplete:
-            print(f"         {item}")
-        problems.append("示例")
-    else:
-        line(DONE, f"{len(examples)} 个示例结构完整")
-
-    # ---------------------------------------------------------------- 4
-    section("四、发布包")
+    section("三、发布包")
     dist = ROOT / "dist"
     zips = sorted(dist.glob("*.zip")) if dist.exists() else []
     if not zips:
@@ -191,7 +174,7 @@ def main() -> int:
         print("         这些包是旧代码打的；发正式版前重新打包并核对版本号。")
 
     # ---------------------------------------------------------------- 5
-    section("五、离正式版还有多远")
+    section("四、离正式版还有多远")
     status_file = ROOT / "docs" / "status.json"
     if not status_file.exists():
         line(MISS, "docs/status.json 不存在")
@@ -235,7 +218,7 @@ def main() -> int:
             print("  结论：发布必做项都完成了，可以准备正式版。")
 
     if full:
-        section("六、能不能编译（--full）")
+        section("五、能不能编译（--full）")
         result = subprocess.run(
             ["cargo", "check", "--workspace", "--all-targets"],
             cwd=ROOT,

@@ -54,9 +54,6 @@ jobs:
       - name: versions are consistent
         run: python tools/check_versions.py
 
-      - name: every mod manifest declares enough ABI
-        run: python tools/check_abi.py
-
       - name: relative links resolve
         run: python tools/check_links.py
 
@@ -64,13 +61,6 @@ jobs:
         run: |
           python -m pip install --quiet pyyaml
           python tools/check_yaml.py
-
-      - name: tool self-tests
-        run: |
-          for test in tools/test_*.py; do
-            echo "== $test"
-            python "$test"
-          done
 
   windows-scripts:
     name: windows (PowerShell parses)

@@ -20,7 +20,7 @@ rustup target add aarch64-linux-android
 在仓库根目录：
 
 ```powershell
-python tools/newmod.py examples/my-mod --id example.my_mod --name "我的剑"
+python tools/newmod.py my-mod --id example.my_mod --name "我的剑"
 ```
 
 生成的目录里 `Cargo.toml` / `src/lib.rs` / `Info.json` / `rustmod.json` 都已填好，
@@ -162,6 +162,6 @@ pwsh -File .\tools\build-android.ps1 `
 
 ## 6. 下一步
 
-- 想加物品/武器/事件：先看 [capabilities.md](capabilities.md) 选能力，再看 `examples/api-*` 对照写法。
+- 想加物品/武器/事件：先看 [capabilities.md](capabilities.md) 选能力。
 - 想确认"AI 应该怎么改代码"：读 [ai-authoring.md](ai-authoring.md)。
 - 想了解为什么某个 API 长这样：读 [architecture.md](architecture.md)。
