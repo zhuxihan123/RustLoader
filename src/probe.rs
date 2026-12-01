@@ -1242,7 +1242,8 @@ unsafe fn draw_layout_page<F, G>(
                 if el.text.is_empty() {
                     continue;
                 }
-                let scale = (el.size / 100.0 * panel.h as f32 / 20.0).clamp(0.6, 3.0);
+                // `size` in a layout is the same unit the editor shows (a text scale).
+                let scale = (el.size / 2.4).clamp(0.5, 2.5);
                 let (x, anchor) = match el.align.as_str() {
                     "center" => (rect.x + rect.w / 2, 0.5),
                     "right" => (rect.x + rect.w, 1.0),
@@ -1259,7 +1260,7 @@ unsafe fn draw_layout_page<F, G>(
             }
             "stepper" => {
                 if let Some(handle) = cached_text(menu, &el.text) {
-                    let scale = (el.size / 100.0 * panel.h as f32 / 20.0).clamp(0.6, 2.5);
+                    let scale = (el.size / 2.4).clamp(0.5, 2.5);
                     text(
                         handle,
                         rect.x + rect.w / 4,
@@ -2456,6 +2457,33 @@ unsafe fn draw_menu() {
             row_tex,
         ];
         for texture in textures {
+            if !texture.is_null() {
+                (menu.draw_rect)(
+                    batch,
+                    texture,
+                    Rect {
+                        x: -1000,
+                        y: -1000,
+                        w: 1,
+                        h: 1,
+                    },
+                    WHITE,
+                );
+            }
+        }
+        // The sprite batch orders draws by a texture's first use, so a row
+        // texture created after the font would be composited over the text.
+        // Prime every size the current screen can need before any text.
+        let mut sizes = vec![(content.w, row_h - 6)];
+        if let Screen::Detail(index) = menu.ui.screen.unwrap_or(Screen::Mods) {
+            if let Some(entry) = menu.mods.get(index) {
+                for rect in row_rects(&entry.rows, content, row_h, menu.ui.scroll) {
+                    sizes.push((rect.w, row_h - 6));
+                }
+            }
+        }
+        for (w, h) in sizes {
+            let texture = ensure_row_tex(menu.create_tex, w.max(4), h.max(4));
             if !texture.is_null() {
                 (menu.draw_rect)(
                     batch,
