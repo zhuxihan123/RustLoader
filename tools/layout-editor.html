@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustLoader 模组设置布局编辑器</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #0a1228;
+    --row: #1a2a4a;
+    --row-edge: #4a5f8a;
+    --text: #ffe9a0;
+    --dim: #8fa2c4;
+    --accent: #6ea8fe;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: #e6edf3;
+    font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    padding: 12px 16px;
+    border-bottom: 1px solid #232b3a;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+  button, select, input, textarea {
+    font: inherit;
+    color: inherit;
+    background: #1b2333;
+    border: 1px solid #2f3b52;
+    border-radius: 6px;
+    padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover { background: #243049; }
+  button.primary { background: #1f4ed8; border-color: #2f63ff; }
+  main {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    gap: 16px;
+    padding: 16px;
+    align-items: start;
+  }
+  #stage {
+    position: relative;
+    background: #05070f;
+    border: 1px solid #232b3a;
+    border-radius: 10px;
+    padding: 12px;
+  }
+  #panel {
+    position: relative;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 2px solid #33456f;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px #0a0f1c inset;
+    overflow: hidden;
+  }
+  #head {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 11%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text);
+    font-size: 20px;
+    letter-spacing: 1px;
+  }
+  #content {
+    position: absolute;
+    background: rgba(88, 130, 220, 0.06);
+    outline: 1px dashed rgba(110, 168, 254, 0.45);
+  }
+  .row {
+    position: absolute;
+    background: linear-gradient(#22314f, #1a2740);
+    border: 2px solid var(--row-edge);
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+    user-select: none;
+    cursor: grab;
+  }
+  .row.sel { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(110,168,254,.35); }
+  .row .label { color: #fff; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .val { color: var(--text); }
+  .row .box { width: 18px; height: 18px; border: 2px solid #6b7ba6; background: #0f1626; }
+  .row .box.on { background: var(--accent); }
+  .row .btn { width: 20px; height: 20px; display: grid; place-items: center; border: 2px solid #4a5f8a; background: #0f1626; color: var(--text); }
+  .row .track {
+    flex: 1;
+    height: 10px;
+    border: 2px solid #3e4c72;
+    border-radius: 3px;
+    background: #10141f;
+    position: relative;
+  }
+  .row .thumb {
+    position: absolute;
+    top: 50%;
+    width: 12px;
+    height: 22px;
+    margin-left: -6px;
+    transform: translateY(-50%);
+    background: #ced5e4;
+    border: 2px solid #808ca8;
+    border-radius: 4px;
+  }
+  .handle {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 14px;
+    height: 14px;
+    background: var(--accent);
+    border-radius: 3px;
+    cursor: nwse-resize;
+  }
+  aside { display: grid; gap: 12px; }
+  .card { background: #10151f; border: 1px solid #232b3a; border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 13px; margin: 0 0 8px; color: var(--dim); font-weight: 600; }
+  .field { display: grid; grid-template-columns: 76px 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .field input, .field select { width: 100%; }
+  #out { width: 100%; height: 180px; font: 12px/1.45 ui-monospace, Consolas, monospace; }
+  .hint { color: var(--dim); font-size: 12px; }
+  #px { color: var(--dim); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>模组设置布局编辑器</h1>
+  <button id="addBool">+ 开关</button>
+  <button id="addInt">+ 数值</button>
+  <button id="addEnum">+ 枚举</button>
+  <button id="del">删除选中</button>
+  <label class="hint"><input type="checkbox" id="grid" checked> 网格</label>
+  <label class="hint">设备
+    <select id="device">
+      <option value="937x445">937 × 445（UI 空间）</option>
+      <option value="1280x600">1280 × 600</option>
+      <option value="1600x720">1600 × 720</option>
+      <option value="3051x1373">3051 × 1373（截图）</option>
+    </select>
+  </label>
+  <button id="importBtn">导入 config.json</button>
+  <button id="exportBtn" class="primary">导出 JSON</button>
+  <button id="downloadBtn">下载</button>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+</header>
+
+<main>
+  <div id="stage">
+    <div id="panel">
+      <div id="head">模组设置</div>
+      <div id="content"></div>
+    </div>
+    <div id="px"></div>
+  </div>
+
+  <aside>
+    <div class="card">
+      <h2>选中项</h2>
+      <div class="field"><span>key</span><input id="fKey"></div>
+      <div class="field"><span>label</span><input id="fLabel"></div>
+      <div class="field"><span>类型</span><select id="fType"><option value="bool">bool</option><option value="int">int</option><option value="enum">enum</option></select></div>
+      <div class="field"><span>控件</span><select id="fControl" multiple size="4">
+        <option value="checkbox">checkbox</option><option value="switch">switch</option>
+        <option value="stepper">stepper</option><option value="slider">slider</option>
+        <option value="keypad">keypad</option><option value="cycle">cycle</option>
+        <option value="segmented">segmented</option><option value="dropdown">dropdown</option>
+      </select></div>
+      <div class="field"><span>默认值</span><input id="fDefault"></div>
+      <div class="field"><span>min</span><input id="fMin" type="number"></div>
+      <div class="field"><span>max</span><input id="fMax" type="number"></div>
+      <div class="field"><span>step</span><input id="fStep" type="number"></div>
+      <div class="field"><span>x / y</span><div style="display:flex;gap:6px"><input id="fX" type="number"><input id="fY" type="number"></div></div>
+      <div class="field"><span>w / h</span><div style="display:flex;gap:6px"><input id="fW" type="number"><input id="fH" type="number"></div></div>
+      <div class="hint">拖动方块移动；右下角蓝点拉大小；方向键微调。</div>
+    </div>
+    <div class="card">
+      <h2>导出</h2>
+      <textarea id="out" spellcheck="false"></textarea>
+      <div class="hint" id="msg">改完点「导出 JSON」，把内容贴进模组的 <code>config.json</code>。</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const PANEL_W_PCT = 73, PANEL_H_PCT = 78;   // 与 probe.rs 的面板比例一致
+const HEAD_PCT = 10;                        // 头部占面板高度
+
+let rows = [];
+let sel = -1;
+let device = { w: 937, h: 445 };
+
+const $ = (id) => document.getElementById(id);
+const panel = $('panel'), content = $('content'), pxInfo = $('px');
+
+function defaultRow(type) {
+  const base = { key: 'new_' + Math.random().toString(36).slice(2, 6), label: '新项目', type,
+    control: [], default: type === 'bool' ? false : (type === 'int' ? 3 : 'a'),
+    min: 1, max: 10, step: 1, options: [{ key: 'a', label: '选项 A' }, { key: 'b', label: '选项 B' }],
+    x: 0, y: 0, w: 100, h: 12 };
+  if (type === 'bool') base.control = ['checkbox'];
+  if (type === 'int') base.control = ['stepper', 'slider'];
+  if (type === 'enum') base.control = ['cycle'];
+  return base;
+}
+
+// 把百分比换成当前设备像素，方便作者和截图对齐
+function px(pct, total) { return Math.round(total * pct / 100); }
+
+function layout() {
+  const stageW = $('stage').clientWidth - 24;
+  const scale = Math.min(stageW / device.w, (window.innerHeight - 200) / device.h, 1);
+  const pw = Math.round(device.w * scale), ph = Math.round(device.h * scale);
+  panel.style.width = pw + 'px';
+  panel.style.height = ph + 'px';
+  const panelLeft = pw * (100 - PANEL_W_PCT) / 200;
+  const panelTop = ph * (100 - PANEL_H_PCT) / 200;
+  const cw = pw * PANEL_W_PCT / 100, ch = ph * PANEL_H_PCT / 100;
+  content.style.left = panelLeft + 'px';
+  content.style.top = (panelTop + ch * HEAD_PCT / 100) + 'px';
+  content.style.width = cw + 'px';
+  content.style.height = (ch * (100 - HEAD_PCT) / 100) + 'px';
+  return { cw, ch: ch * (100 - HEAD_PCT) / 100, scale };
+}
+
+function render() {
+  const { cw, ch, scale } = layout();
+  content.querySelectorAll('.row').forEach((n) => n.remove());
+  rows.forEach((row, i) => {
+    const el = document.createElement('div');
+    el.className = 'row' + (i === sel ? ' sel' : '');
+    el.style.left = (row.x / 100 * cw) + 'px';
+    el.style.top = (row.y / 100 * ch) + 'px';
+    el.style.width = (row.w / 100 * cw) + 'px';
+    el.style.height = (row.h / 100 * ch) + 'px';
+    el.dataset.i = i;
+    el.appendChild(widget(row));
+    const handle = document.createElement('div');
+    handle.className = 'handle';
+    handle.dataset.resize = i;
+    el.appendChild(handle);
+    content.appendChild(el);
+  });
+  const g = $('grid').checked;
+  content.style.backgroundImage = g
+    ? 'linear-gradient(to right, rgba(110,168,254,.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(110,168,254,.12) 1px, transparent 1px)'
+    : 'none';
+  content.style.backgroundSize = g ? '10px 10px' : 'auto';
+  pxInfo.textContent = `内容区 ${Math.round(cw / scale)} × ${Math.round(ch / scale)} 像素（预览缩放 ${(scale * 100).toFixed(0)}%）；行高 ${sel >= 0 ? px(rows[sel].h, device.h * PANEL_H_PCT / 100 * (100 - HEAD_PCT) / 100) : '-'} px`;
+  if (sel >= 0) syncFields(rows[sel]);
+}
+
+function widget(row) {
+  const frag = document.createDocumentFragment();
+  const label = document.createElement('div');
+  label.className = 'label';
+  label.textContent = row.label;
+  frag.appendChild(label);
+
+  const val = document.createElement('div');
+  val.className = 'val';
+
+  if (row.type === 'bool') {
+    const box = document.createElement('div');
+    box.className = 'box' + (row.default ? ' on' : '');
+    frag.appendChild(box);
+  } else if (row.type === 'int') {
+    if (row.control.includes('stepper')) {
+      for (const t of ['−', '+']) {
+        const b = document.createElement('div');
+        b.className = 'btn';
+        b.textContent = t;
+        frag.appendChild(b);
+      }
+    }
+    if (row.control.includes('slider')) {
+      const track = document.createElement('div');
+      track.className = 'track';
+      const thumb = document.createElement('div');
+      thumb.className = 'thumb';
+      const span = Math.max(1, row.max - row.min);
+      thumb.style.left = ((row.default - row.min) / span * 100) + '%';
+      track.appendChild(thumb);
+      frag.appendChild(track);
+    }
+    val.textContent = row.default;
+    frag.appendChild(val);
+  } else {
+    const l = document.createElement('div');
+    l.className = 'btn';
+    l.textContent = '<';
+    const r = document.createElement('div');
+    r.className = 'btn';
+    r.textContent = '>';
+    const opts = row.options || [];
+    val.textContent = (opts.find((o) => o.key === row.default) || opts[0] || { label: '?' }).label;
+    frag.appendChild(l);
+    frag.appendChild(val);
+    frag.appendChild(r);
+  }
+  return frag;
+}
+
+function syncFields(row) {
+  $('fKey').value = row.key;
+  $('fLabel').value = row.label;
+  $('fType').value = row.type;
+  $('fDefault').value = row.default;
+  $('fMin').value = row.min;
+  $('fMax').value = row.max;
+  $('fStep').value = row.step;
+  $('fX').value = Math.round(row.x);
+  $('fY').value = Math.round(row.y);
+  $('fW').value = Math.round(row.w);
+  $('fH').value = Math.round(row.h);
+  [...$('fControl').options].forEach((o) => (o.selected = row.control.includes(o.value)));
+}
+
+function readFields() {
+  if (sel < 0) return;
+  const row = rows[sel];
+  row.key = $('fKey').value.trim() || row.key;
+  row.label = $('fLabel').value;
+  row.type = $('fType').value;
+  row.control = [...$('fControl').selectedOptions].map((o) => o.value);
+  const def = $('fDefault').value;
+  row.default = row.type === 'bool' ? def === 'true' || def === '开' : (row.type === 'int' ? Number(def) || 0 : def);
+  row.min = Number($('fMin').value) || 0;
+  row.max = Number($('fMax').value) || 0;
+  row.step = Math.max(1, Number($('fStep').value) || 1);
+  row.x = clampPct(Number($('fX').value) || 0, 0, 100 - row.w);
+  row.y = clampPct(Number($('fY').value) || 0, 0, 100 - row.h);
+  row.w = clampPct(Number($('fW').value) || 20, 5, 100);
+  row.h = clampPct(Number($('fH').value) || 10, 4, 100);
+  render();
+}
+
+function clampPct(v, lo, hi) { return Math.max(lo, Math.min(hi, Math.round(v))); }
+
+// ---- 交互：拖动 / 缩放 -------------------------------------------------------
+let drag = null;
+content.addEventListener('pointerdown', (e) => {
+  const resize = e.target.dataset && e.target.dataset.resize;
+  const rowEl = e.target.closest('.row');
+  if (!rowEl) { sel = -1; render(); return; }
+  const i = Number(rowEl.dataset.i);
+  sel = i;
+  const box = content.getBoundingClientRect();
+  drag = { i, mode: resize !== undefined ? 'resize' : 'move',
+    startX: e.clientX, startY: e.clientY, x0: rows[i].x, y0: rows[i].y,
+    w0: rows[i].w, h0: rows[i].h, box };
+  rowEl.setPointerCapture(e.pointerId);
+  render();
+  e.preventDefault();
+});
+window.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = (e.clientX - drag.startX) / drag.box.width * 100;
+  const dy = (e.clientY - drag.startY) / drag.box.height * 100;
+  const row = rows[drag.i];
+  if (drag.mode === 'move') {
+    row.x = clampPct(drag.x0 + dx, 0, 100 - row.w);
+    row.y = clampPct(drag.y0 + dy, 0, 100 - row.h);
+  } else {
+    row.w = clampPct(drag.w0 + dx, 5, 100 - row.x);
+    row.h = clampPct(drag.h0 + dy, 4, 100 - row.y);
+  }
+  render();
+});
+window.addEventListener('pointerup', () => { drag = null; });
+
+window.addEventListener('keydown', (e) => {
+  if (sel < 0 || document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') return;
+  const step = e.shiftKey ? 5 : 1;
+  const row = rows[sel];
+  if (e.key === 'ArrowLeft') row.x = clampPct(row.x - step, 0, 100 - row.w);
+  else if (e.key === 'ArrowRight') row.x = clampPct(row.x + step, 0, 100 - row.w);
+  else if (e.key === 'ArrowUp') row.y = clampPct(row.y - step, 0, 100 - row.h);
+  else if (e.key === 'ArrowDown') row.y = clampPct(row.y + step, 0, 100 - row.h);
+  else return;
+  e.preventDefault();
+  render();
+});
+
+// ---- 按钮 -------------------------------------------------------------------
+$('addBool').onclick = () => { rows.push(defaultRow('bool')); sel = rows.length - 1; render(); };
+$('addInt').onclick = () => { rows.push(defaultRow('int')); sel = rows.length - 1; render(); };
+$('addEnum').onclick = () => { rows.push(defaultRow('enum')); sel = rows.length - 1; render(); };
+$('del').onclick = () => { if (sel >= 0) { rows.splice(sel, 1); sel = Math.min(sel, rows.length - 1); render(); } };
+$('grid').onchange = render;
+$('device').onchange = () => {
+  const [w, h] = $('device').value.split('x').map(Number);
+  device = { w, h };
+  render();
+};
+
+// 自动把所有行按 12% 高度往下堆，先给个能用的起点
+function autoStack() {
+  let y = 0;
+  for (const row of rows) {
+    if (row.y + row.h > y && row.x === 0 && row.w === 100) { /* keep */ }
+    row.y = y;
+    y += row.h;
+  }
+}
+
+function exportJSON() {
+  const settings = rows.map((row) => {
+    const out = { key: row.key, label: row.label, type: row.type,
+      x: Math.round(row.x), y: Math.round(row.y), w: Math.round(row.w), h: Math.round(row.h),
+      default: row.default, control: row.control };
+    if (row.type === 'int') { out.min = row.min; out.max = row.max; out.step = row.step; }
+    if (row.type === 'enum') out.options = row.options;
+    return out;
+  });
+  return JSON.stringify({ schema_version: 1, settings }, null, 2);
+}
+
+$('exportBtn').onclick = () => {
+  $('out').value = exportJSON();
+  $('msg').textContent = `已导出 ${rows.length} 项，粘贴进 config.json 即可。`;
+};
+
+$('downloadBtn').onclick = () => {
+  const blob = new Blob([exportJSON()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'config.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+$('importBtn').onclick = () => $('file').click();
+$('file').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    rows = (data.settings || []).map((s) => ({
+      key: s.key, label: s.label || s.key, type: s.type,
+      control: s.control ? (Array.isArray(s.control) ? s.control : [s.control]) : [],
+      default: s.default, min: s.min ?? 0, max: s.max ?? 0, step: s.step ?? 1,
+      options: s.options || [], x: s.x ?? 0, y: s.y ?? 0, w: s.w ?? (s.width ?? 100), h: s.h ?? 12,
+    }));
+    sel = rows.length ? 0 : -1;
+    render();
+    $('msg').textContent = `导入了 ${rows.length} 项。`;
+  } catch (err) {
+    $('msg').textContent = '导入失败：' + err.message;
+  }
+};
+
+['fKey','fLabel','fType','fDefault','fMin','fMax','fStep','fX','fY','fW','fH','fControl']
+  .forEach((id) => {
+    $(id).addEventListener('input', readFields);
+    $(id).addEventListener('change', readFields);
+  });
+
+rows = [
+  { key: 'verbose', label: '详细日志', type: 'bool', control: ['checkbox'], default: false, min: 0, max: 0, step: 1, options: [], x: 0, y: 0, w: 100, h: 12 },
+  { key: 'power', label: '力度', type: 'int', control: ['stepper', 'slider', 'keypad'], default: 3, min: 1, max: 10, step: 1, options: [], x: 0, y: 13, w: 100, h: 14 },
+  { key: 'mode', label: '模式', type: 'enum', control: ['cycle'], default: 'normal', options: [{ key: 'fast', label: '快速' }, { key: 'normal', label: '普通' }, { key: 'heavy', label: '重击' }], x: 0, y: 28, w: 58, h: 12 },
+  { key: 'shiny', label: '流光', type: 'bool', control: ['switch'], default: true, min: 0, max: 0, step: 1, options: [], x: 60, y: 28, w: 38, h: 12 },
+];
+sel = 0;
+render();
+</script>
+</body>
+</html>
