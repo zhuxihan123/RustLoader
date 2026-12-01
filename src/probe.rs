@@ -1087,9 +1087,11 @@ fn panel_rect(width: i32, height: i32) -> Rect {
 }
 
 fn back_rect(panel: Rect) -> Rect {
+    // The back button sits in the panel's own top-left corner, like the
+    // vanilla menus do; it is the game's chrome, not part of a layout.
     Rect {
         x: panel.x + 12,
-        y: panel.y + 52,
+        y: panel.y + 10,
         w: 120,
         h: 34,
     }

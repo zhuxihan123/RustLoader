@@ -3,7 +3,7 @@
   "elements": [
     { "kind": "panel", "name": "面板底", "x": 0, "y": 0, "w": 100, "h": 100, "locked": true },
     { "kind": "back", "name": "返回", "text": "返回", "x": 3, "y": 4, "w": 22, "h": 8, "locked": true },
-    { "kind": "text", "name": "标题", "text": "调试法杖", "x": 5, "y": 3, "w": 60, "h": 8, "size": 100, "align": "left" },
+    { "kind": "text", "name": "标题", "text": "调试法杖", "x": 26, "y": 3, "w": 60, "h": 8, "size": 100, "align": "left" },
     { "kind": "label", "name": "威力标签", "text": "威力", "x": 5, "y": 15, "w": 40, "h": 7, "size": 90, "align": "left" },
     { "kind": "slider", "name": "威力滑块", "key": "power", "x": 6, "y": 25, "w": 62, "h": 12 },
     { "kind": "value", "name": "威力数值", "key": "power", "x": 72, "y": 24, "w": 22, "h": 12, "size": 90, "align": "right" },
