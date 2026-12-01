@@ -269,6 +269,14 @@ static VANILLA_REAL_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 /// The hook's instance parameter for the same call, kept for comparison.
 static VANILLA_REAL_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static EVIDENCE_LOGGED: AtomicBool = AtomicBool::new(false);
+/// `*(SettingsPauseMenu_Layout_TypeInfo + 184)` static-fields pointer, then the
+/// singleton instance the pause menu reads its button layouts from. The pause
+/// menu draws every button with a sub-object of this singleton (IDA:
+/// GUISettingsPauseMenu$$Draw passes `*(root + 48)` etc. to
+/// GUITransactionButton$$Draw_23892928), which is why borrowing a `_items`
+/// element crashed: it was a different, hollow object.
+static PAUSE_LAYOUT_ROOT: AtomicUsize = AtomicUsize::new(0);
+static LAYOUT_ROOT_DUMPED: AtomicBool = AtomicBool::new(false);
 static NATIVE_ENTRY_TRIED: AtomicBool = AtomicBool::new(false);
 static PAUSE_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_DUMPED: AtomicBool = AtomicBool::new(false);
@@ -1515,6 +1523,22 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
                     trace(&format!("menu: capture hook installed={hooked}"));
                 }
             }
+            // The pause menu's buttons are drawn with sub-objects of the
+            // SettingsPauseMenu_Layout static singleton (IDA
+            // GUISettingsPauseMenu$$Draw: v9 = **(TypeInfo + 184), then
+            // *(v9 + 48) etc. are passed as the layout argument). Resolve that
+            // root here so the native entry borrows the real object.
+            let layout_root_ty = class(c"SettingsPauseMenu_Layout");
+            if !layout_root_ty.is_null() {
+                let static_fields =
+                    std::ptr::read_volatile((layout_root_ty as usize + 184) as *const usize);
+                if static_fields != 0 {
+                    let root = std::ptr::read_volatile(static_fields as *const usize);
+                    if root != 0 {
+                        PAUSE_LAYOUT_ROOT.store(root, Ordering::Relaxed);
+                    }
+                }
+            }
         }
         trace(&format!(
             "menu: vanilla fields list={} items={} loc={} scale={} nativeDraw={:#x}",
@@ -1821,68 +1845,99 @@ fn entry_touch(width: i32, height: i32) -> Rect {
     }
 }
 
-/// Evidence-only for now: the native Draw call crashed the game even with the
-/// correct nine-argument overload, most likely because the layout object we
-/// borrowed from `_items` is not the object the pause menu actually passes.
-/// This version does NOT call native Draw; it logs the captured pointers and
-/// a raw field dump of both candidates so the mismatch becomes readable.
+/// One frame: borrow a button layout sub-object from the
+/// `SettingsPauseMenu_Layout` static singleton (the objects the pause menu
+/// itself passes to `GUITransactionButton$$Draw_23892928`), aim it at our entry
+/// slot, let the vanilla renderer draw it, then restore the Location.
+/// Returns true when the native draw was invoked (the caller skips its row).
 #[inline(never)]
-unsafe fn try_native_entry(_menu: &Menu) -> bool {
+unsafe fn try_native_entry(menu: &Menu) -> bool {
+    let draw_ptr = TXN_DRAW.load(Ordering::Relaxed);
     let field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
-    if field.is_null() {
+    if draw_ptr == 0 || field.is_null() {
         return false;
     }
-    if EVIDENCE_LOGGED.swap(true, Ordering::Relaxed) {
+    // Evidence + resolution path. The root singleton was resolved in
+    // install_menu; the first pause-menu frame logs its children so a
+    // wrong-offset borrow becomes visible in the log instead of a crash.
+    let root = PAUSE_LAYOUT_ROOT.load(Ordering::Relaxed);
+    if root == 0 {
         return false;
     }
-    let real = VANILLA_REAL_LAYOUT.load(Ordering::Relaxed);
-    let real_instance = VANILLA_REAL_INSTANCE.load(Ordering::Relaxed);
-    let borrowed = VANILLA_LAST.load(Ordering::Relaxed);
-    trace_line(&format!(
-        "native evidence: realLayout={:#x} realInstance={:#x} borrowed={:#x} draw={:#x}",
-        real,
-        real_instance,
-        borrowed,
-        TXN_DRAW.load(Ordering::Relaxed),
-    ));
-    const OFFSETS: [(&str, usize); 12] = [
-        ("+16", 16),
-        ("+24", 24),
-        ("+32", 32),
-        ("+92", 92),
-        ("+96", 96),
-        ("+162", 162),
-        ("+204", 204),
-        ("+208", 208),
-        ("+212", 212),
-        ("+224", 224),
-        ("+240", 240),
-        ("+284", 284),
-    ];
-    for (name, object) in [("real", real), ("borrowed", borrowed)] {
-        if object == 0 {
-            trace_line(&format!("native evidence: {name}=null"));
-            continue;
-        }
-        let object = object as Handle;
-        let mut parts = Vec::with_capacity(OFFSETS.len());
-        for (off_name, off) in OFFSETS {
-            let value = std::ptr::read_volatile(object.add(off as usize) as *const u32);
-            parts.push(format!("{off_name}={value:#010x}"));
-        }
-        let mut location = String::from("location=");
-        if let Some(loc) = read_value::<[f32; 2]>(field, object) {
-            location.push_str(&format!("{:.1},{:.1}", loc[0], loc[1]));
-        } else {
-            location.push_str("<unreadable>");
+    if !LAYOUT_ROOT_DUMPED.swap(true, Ordering::Relaxed) {
+        for off in [40usize, 48, 88, 120] {
+            let child = std::ptr::read_volatile((root + off) as *const usize);
+            let mut extra = String::new();
+            if child != 0 {
+                if let Some(loc) = read_value::<[f32; 2]>(field, child as Handle) {
+                    extra = format!(" location={:.1},{:.1}", loc[0], loc[1]);
+                }
+            }
+            trace_line(&format!("native root+{off}={child:#x}{extra}"));
         }
         trace_line(&format!(
-            "native evidence: {name} {} {}",
-            parts.join(" "),
-            location,
+            "native evidence: captureHook real={:#x} borrowed={:#x} draw={:#x}",
+            VANILLA_REAL_LAYOUT.load(Ordering::Relaxed),
+            VANILLA_LAST.load(Ordering::Relaxed),
+            draw_ptr,
         ));
     }
-    false
+    let child48 = std::ptr::read_volatile((root + 48) as *const usize) as Handle;
+    if child48.is_null() {
+        return false;
+    }
+    let label = if menu._roots.is_empty() {
+        ptr::null_mut()
+    } else {
+        menu._roots[0]
+    };
+    if label.is_null() {
+        return false;
+    }
+    let draw: unsafe extern "C" fn(
+        Handle,
+        Handle,
+        Handle,
+        u8,
+        *mut f32,
+        u8,
+        u8,
+        u8,
+        u8,
+        Handle,
+    ) -> i32 = std::mem::transmute(draw_ptr);
+    let Some(mut location) = read_value::<[f32; 2]>(field, child48) else {
+        return false;
+    };
+    let mut target = [
+        VANILLA_X.load(Ordering::Relaxed) as f32,
+        (VANILLA_Y0.load(Ordering::Relaxed) + VANILLA_STEP.load(Ordering::Relaxed) * 6) as f32,
+    ];
+    let Some(setter) = super::patchlib_field_set_value else {
+        return false;
+    };
+    setter(field, child48, ptr::from_mut(&mut target).cast());
+    let mut scale = 1.0f32;
+    let rc = draw(
+        child48,
+        ptr::null_mut(),
+        label,
+        0,
+        &mut scale,
+        0,
+        0,
+        0,
+        0,
+        ptr::null_mut(),
+    );
+    setter(field, child48, ptr::from_mut(&mut location).cast());
+    if !NATIVE_ENTRY_TRIED.swap(true, Ordering::Relaxed) {
+        trace_line(&format!(
+            "native entry draw rc={rc} at {:.0},{:.0}",
+            target[0], target[1]
+        ));
+    }
+    true
 }
 
 unsafe fn set_mouse_left(value: bool) {
