@@ -149,7 +149,7 @@ const KIND_NAME = {
 
 const BASE = {
   panel:   { x:13, y:10, w:74, h:78, radius:3, thick:0.4, fill:'#0a1228', stroke:'#33456f', text:'', size:2, align:'center', color:'#ffffff', locked:true },
-  back:    { x:3, y:4, w:22, h:8, radius:2, thick:0.35, fill:'#1b2740', stroke:'#4a5f8a', text:'返回', size:2.4, align:'center', color:'#ffe9a0', locked:true },
+  back:    { x:15, y:12, w:17, h:5, radius:2, thick:0.35, fill:'#1b2740', stroke:'#4a5f8a', text:'返回', size:2.4, align:'center', color:'#ffe9a0', locked:true },
   rowbg:   { x:15, y:24, w:70, h:8, radius:2, thick:0.35, fill:'#1a2740', stroke:'#4a5f8a', text:'', size:2, align:'center', color:'#ffffff' },
   text:    { x:30, y:12, w:40, h:6, radius:0, thick:0, fill:'#000000', stroke:'#000000', text:'模组设置', size:3.2, align:'center', color:'#ffe9a0' },
   label:   { x:17, y:25, w:14, h:6, radius:0, thick:0, fill:'#000000', stroke:'#000000', text:'设置项', size:2.4, align:'left', color:'#ffffff' },
@@ -670,7 +670,7 @@ $('file').onchange = async (e) => {
 elements = [
   make('panel'),
   make('back'),
-  make('text', { name:'标题', text:'模组设置', x:30, y:12, w:40, h:6, size:3.2 }),
+  make('text', { name:'标题', text:'模组设置', x:36, y:12, w:36, h:6, size:3.2 }),
   make('rowbg', { name:'第一行底', x:15, y:24, w:70, h:8 }),
   make('label', { name:'力度', text:'力度', x:17, y:25, w:14, h:6 }),
   make('slider', { name:'力度滑动条', x:32, y:24, w:30, h:8 }),
