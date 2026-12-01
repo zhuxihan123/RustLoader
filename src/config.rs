@@ -78,6 +78,19 @@ pub struct SettingDecl {
     /// Line width in percent of the settings area (20..=100). Rows narrower than
     /// 100% flow next to each other, which gives authors their own layout.
     pub width: i64,
+    /// Optional free placement inside the settings area. When present the row is
+    /// taken out of the flow and drawn at exactly these percentages.
+    pub rect: Option<PercentRect>,
+}
+
+/// A rectangle expressed in percent of the settings area, so it scales with the
+/// device instead of hard-coding pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PercentRect {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
 }
 
 /// A widget a mod author can request for a setting.
@@ -203,6 +216,10 @@ struct RawSetting {
     kind: Option<String>,
     control: Option<serde_json::Value>,
     width: Option<i64>,
+    x: Option<i64>,
+    y: Option<i64>,
+    w: Option<i64>,
+    h: Option<i64>,
     default: Option<serde_json::Value>,
     min: Option<i64>,
     max: Option<i64>,
@@ -529,12 +546,32 @@ pub fn parse_schema(bytes: &[u8]) -> Result<Schema, Vec<Diagnostic>> {
             }
             None => 100,
         };
+        let rect = match (raw_setting.x, raw_setting.y, raw_setting.w, raw_setting.h) {
+            (None, None, None, None) => None,
+            (x, y, w, h) => {
+                let rect = PercentRect {
+                    x: x.unwrap_or(0).clamp(0, 100),
+                    y: y.unwrap_or(0).clamp(0, 100),
+                    w: w.unwrap_or(100).clamp(5, 100),
+                    h: h.unwrap_or(12).clamp(4, 100),
+                };
+                if rect.x + rect.w > 100 || rect.y + rect.h > 100 {
+                    diagnostics.push(Diagnostic::item(
+                        &key,
+                        code::OUT_OF_RANGE,
+                        "x + w and y + h must stay within 100 percent".to_owned(),
+                    ));
+                }
+                Some(rect)
+            }
+        };
         decls.push(SettingDecl {
             key,
             label,
             kind,
             controls,
             width,
+            rect,
         });
     }
 

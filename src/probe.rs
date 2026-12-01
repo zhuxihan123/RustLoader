@@ -689,10 +689,10 @@ const THUMB_LINE: Rgba = Rgba {
 
 /// A light grip with two dark vertical lines, matching the vanilla slider.
 fn thumb_pixels() -> Vec<u8> {
-    let (w, h) = (22_usize, 30_usize);
-    let mut pixels = rounded_pixels(w, h, THUMB_BG, THUMB_EDGE);
-    for x in [8_usize, 13] {
-        for y in 9..h - 9 {
+    let (w, h) = (18_usize, 26_usize);
+    let mut pixels = rounded_pixels_r(w, h, THUMB_BG, THUMB_EDGE, 4.0);
+    for x in [6_usize, 10] {
+        for y in 8..h - 8 {
             for dx in 0..2 {
                 let px = x + dx;
                 if px >= w {
@@ -710,11 +710,16 @@ fn thumb_pixels() -> Vec<u8> {
 }
 
 fn rounded_pixels(w: usize, h: usize, fill: Rgba, edge: Rgba) -> Vec<u8> {
+    let r = ((h as f32) * 0.28).max(1.0);
+    rounded_pixels_r(w, h, fill, edge, r)
+}
+
+fn rounded_pixels_r(w: usize, h: usize, fill: Rgba, edge: Rgba, r: f32) -> Vec<u8> {
     let mut px = vec![0u8; w * h * 4];
     if w < 4 || h < 4 {
         return px;
     }
-    let r = ((h as f32) * 0.28).min((w as f32) * 0.5);
+    let r = r.max(1.0).min((w as f32) * 0.5).min((h as f32) * 0.5);
     for y in 0..h {
         for x in 0..w {
             let fx = x as f32 + 0.5;
@@ -830,6 +835,7 @@ struct Row {
     value: crate::config::Value,
     controls: Vec<crate::config::Control>,
     width: i32,
+    rect: Option<crate::config::PercentRect>,
 }
 
 #[derive(Clone)]
@@ -1015,6 +1021,7 @@ fn config_mods(logs_dir: *const c_char) -> Vec<ModEntry> {
                 value,
                 controls: decl.controls.clone(),
                 width: decl.width.clamp(20, 100) as i32,
+                rect: decl.rect,
             });
         }
         mods.push(ModEntry { pkg, dir, rows });
@@ -1113,6 +1120,17 @@ fn row_rects(rows: &[Row], content: Rect, row_h: i32, scroll: f32) -> Vec<Rect> 
     let mut x = content.x;
     let mut y = content.y - scroll as i32;
     for row in rows {
+        if let Some(pct) = row.rect {
+            // Free placement: percentages of the settings area, so an author's
+            // layout survives every screen size instead of hard-coding pixels.
+            rects.push(Rect {
+                x: content.x + content.w * pct.x as i32 / 100,
+                y: content.y + content.h * pct.y as i32 / 100 - scroll as i32,
+                w: (content.w * pct.w as i32 / 100).max(80),
+                h: (content.h * pct.h as i32 / 100).max(24),
+            });
+            continue;
+        }
         let mut w = content.w * row.width.clamp(20, 100) / 100;
         if w > content.w {
             w = content.w;
@@ -1265,10 +1283,12 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let icon_tex = create_tex(64, 64, 4, icon.as_mut_ptr(), icon.len());
     // The slider is drawn the way vanilla draws it: a dark rounded groove with a
     // light grip that has two dark lines on it.
-    let mut slide = rounded_pixels(64, 14, SLIDE_BG, SLIDE_EDGE);
-    let slide_tex = create_tex(64, 14, 4, slide.as_mut_ptr(), slide.len());
+    // Vanilla's groove is a long flat bar with only slightly rounded ends, so
+    // keep the corner radius small instead of turning it into a pill.
+    let mut slide = rounded_pixels_r(96, 18, SLIDE_BG, SLIDE_EDGE, 3.0);
+    let slide_tex = create_tex(96, 18, 4, slide.as_mut_ptr(), slide.len());
     let mut thumb = thumb_pixels();
-    let thumb_tex = create_tex(22, 30, 4, thumb.as_mut_ptr(), thumb.len());
+    let thumb_tex = create_tex(18, 26, 4, thumb.as_mut_ptr(), thumb.len());
 
     let mut rooted = 0;
     for texture in [
@@ -2391,11 +2411,14 @@ unsafe fn draw_menu() {
                         }
                         if mask & MASK_SLIDER != 0 {
                             let track = slider_track(rect, row_h);
-                            let track_y = track.y;
-                            paint(menu.slide_tex, track.x, track_y - 2, track.w, track.h + 4);
-                            let travel = (track.w - 22).max(1);
+                            let groove = (row_h / 4).clamp(12, 22);
+                            let grip_h = groove * 13 / 10;
+                            let grip_w = (groove * 7 / 10).max(10);
+                            let cy = track.y + track.h / 2;
+                            paint(menu.slide_tex, track.x, cy - groove / 2, track.w, groove);
+                            let travel = (track.w - grip_w).max(1);
                             let thumb_x = track.x + (travel as f32 * fraction) as i32;
-                            paint(menu.thumb_tex, thumb_x, track_y - 13, 22, 30);
+                            paint(menu.thumb_tex, thumb_x, cy - grip_h / 2, grip_w, grip_h);
                         }
                     }
                     RowKind::Enum(_) => {
