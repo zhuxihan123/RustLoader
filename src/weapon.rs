@@ -399,6 +399,7 @@ unsafe fn resolve() -> Result<Fields, String> {
 /// Invoke a static method with no arguments and copy its return value out.
 /// Used for static auto-properties such as `Main.screenWidth`, which exist as
 /// getters but have no field the loader can read directly.
+#[allow(dead_code)]
 pub(super) unsafe fn invoke_static<T: Default>(method: Handle, result: &mut T) -> Option<T> {
     patchlib_method_invoke_args?(
         method,

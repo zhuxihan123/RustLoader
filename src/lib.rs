@@ -25,6 +25,7 @@ use std::{
 mod audio;
 mod config;
 mod items;
+#[cfg(feature = "probe")]
 mod layout;
 #[cfg(target_os = "android")]
 mod memdl;

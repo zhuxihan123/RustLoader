@@ -1,4 +1,4 @@
-# 发布一个版本：跑门禁 → 构建全部产物 → 生成校验和与发布说明
+﻿# 发布一个版本：跑门禁 → 构建全部产物 → 生成校验和与发布说明
 #
 # 用法（仓库根目录）：
 #   pwsh -File ./tools/release.ps1 -Ndk 'C:/ndk' -KernelLib 'C:/libtefkernel.windows.x86_64.dll'
