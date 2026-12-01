@@ -162,21 +162,7 @@ const BASE = {
 
 let device = { w:937, h:445 };
 let pageH = 100;
-let elements = [
-  make('panel'),
-  make('back'),
-  make('text', { name:'标题', text:'config-choice', x:30, y:10, w:45, h:6, size:3.0 }),
-  make('rowbg',  { name:'第一行底', x:15, y:24, w:70, h:8 }),
-  make('label',  { name:'模式', text:'模式', x:18, y:25.5, w:22, h:5, size:2.4 }),
-  make('enum',   { name:'模式切换', x:60, y:24.5, w:24, h:7, text:'normal' }),
-  make('rowbg',  { name:'第二行底', x:15, y:33.5, w:70, h:8 }),
-  make('label',  { name:'发光', text:'发光', x:18, y:35, w:22, h:5, size:2.4 }),
-  make('toggle', { name:'发光勾选', x:78, y:34.5, w:4, h:5 }),
-  make('rowbg',  { name:'第三行底', x:15, y:43, w:70, h:8 }),
-  make('label',  { name:'力度', text:'力度', x:18, y:44.5, w:22, h:5, size:2.4 }),
-  make('slider', { name:'力度滑动条', x:52, y:44.5, w:22, h:6 }),
-  make('value',  { name:'力度数值', text:'3', x:74, y:44.5, w:10, h:5, size:2.4, align:'right' }),
-];
+let elements = [];
 let sel = -1;
 let seq = 0;
 let drag = null;
@@ -680,21 +666,21 @@ $('file').onchange = async (e) => {
   }
 };
 
-// ---------- 初始示例 ----------
+// ---------- 初始示例（对齐游戏里的模组详情页） ----------
 elements = [
   make('panel'),
   make('back'),
-  make('text', { name:'标题', text:'模组设置', x:36, y:12, w:36, h:6, size:3.2 }),
-  make('rowbg', { name:'第一行底', x:15, y:24, w:70, h:8 }),
-  make('label', { name:'力度', text:'力度', x:17, y:25, w:14, h:6 }),
-  make('slider', { name:'力度滑动条', x:32, y:24, w:30, h:8 }),
-  make('value', { name:'力度数值', text:'3', x:64, y:25, w:6, h:6 }),
-  make('rowbg', { name:'第二行底', x:15, y:34, w:70, h:8 }),
-  make('label', { name:'模式', text:'模式', x:17, y:35, w:14, h:6 }),
-  make('enum', { name:'模式切换', x:42, y:34, w:30, h:8, text:'普通' }),
-  make('rowbg', { name:'第三行底', x:15, y:44, w:70, h:8 }),
-  make('label', { name:'开关', text:'开启特效', x:17, y:45, w:30, h:6 }),
-  make('toggle', { name:'特效勾选', x:78, y:45, w:4, h:5 }),
+  make('text', { name:'标题', text:'config-choice', x:30, y:10, w:45, h:6, size:3.0 }),
+  make('rowbg',  { name:'第一行底', x:15, y:24, w:70, h:8 }),
+  make('label',  { name:'模式', text:'模式', x:18, y:25.5, w:22, h:5, size:2.4 }),
+  make('enum',   { name:'模式切换', x:60, y:24.5, w:24, h:7, text:'normal' }),
+  make('rowbg',  { name:'第二行底', x:15, y:33.5, w:70, h:8 }),
+  make('label',  { name:'发光', text:'发光', x:18, y:35, w:22, h:5, size:2.4 }),
+  make('toggle', { name:'发光勾选', x:78, y:34.5, w:4, h:5 }),
+  make('rowbg',  { name:'第三行底', x:15, y:43, w:70, h:8 }),
+  make('label',  { name:'力度', text:'力度', x:18, y:44.5, w:22, h:5, size:2.4 }),
+  make('slider', { name:'力度滑动条', x:52, y:44.5, w:22, h:6 }),
+  make('value',  { name:'力度数值', text:'3', x:74, y:44.5, w:10, h:5, size:2.4, align:'right' }),
 ];
 sel = 0;
 render();
