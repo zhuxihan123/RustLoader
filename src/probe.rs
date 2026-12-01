@@ -254,6 +254,16 @@ static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
 static ITEMS_FIELD: AtomicUsize = AtomicUsize::new(0);
 static LOCATION_FIELD: AtomicUsize = AtomicUsize::new(0);
 static SCALE_FIELD: AtomicUsize = AtomicUsize::new(0);
+/// `GUITransactionButton$$Draw(layout, itemTexture, label, disabled, scale*,
+/// overloadedItemColour, forcedPressed, hasControllerFocus, forceOver,
+/// disablePressedState)` — resolved once by parameter names; used to draw our
+/// entry with the vanilla button chrome instead of a hand-painted row.
+static TXN_DRAW: AtomicUsize = AtomicUsize::new(0);
+/// Last vanilla layout object seen in the dump; borrowed for one frame per
+/// native-draw attempt (Location is restored immediately after the call).
+static VANILLA_LAST: AtomicUsize = AtomicUsize::new(0);
+static VANILLA_COUNT: AtomicI32 = AtomicI32::new(0);
+static NATIVE_ENTRY_TRIED: AtomicBool = AtomicBool::new(false);
 static PAUSE_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_DUMPED: AtomicBool = AtomicBool::new(false);
 static LAST_PRESS_X: AtomicI32 = AtomicI32::new(0);
@@ -1469,13 +1479,36 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
                 Ordering::Relaxed,
             );
             SCALE_FIELD.store(find_field(layout_ty, "Scale") as usize, Ordering::Relaxed);
+            let txn_ty = class(c"GUITransactionButton");
+            if !txn_ty.is_null() {
+                // The nine-argument overload the pause menu itself calls
+                // (IDA: GUITransactionButton$$Draw_23892928, called as
+                // (layout, item=null, label, disabled, scale*, forcedPressed,
+                // hasControllerFocus, forceOver, disablePressedState)).
+                let names = [
+                    c"layout".as_ptr(),
+                    c"item".as_ptr(),
+                    c"label".as_ptr(),
+                    c"disabled".as_ptr(),
+                    c"scale".as_ptr(),
+                    c"forcedPressed".as_ptr(),
+                    c"hasControllerFocus".as_ptr(),
+                    c"forceOver".as_ptr(),
+                    c"disablePressedState".as_ptr(),
+                ];
+                let method = named(txn_ty, c"Draw".as_ptr(), 9, names.as_ptr());
+                if !method.is_null() {
+                    TXN_DRAW.store(pointer(method) as usize, Ordering::Relaxed);
+                }
+            }
         }
         trace(&format!(
-            "menu: vanilla fields list={} items={} loc={} scale={}",
+            "menu: vanilla fields list={} items={} loc={} scale={} nativeDraw={:#x}",
             LIST_FIELD.load(Ordering::Relaxed) != 0,
             ITEMS_FIELD.load(Ordering::Relaxed) != 0,
             LOCATION_FIELD.load(Ordering::Relaxed) != 0,
             SCALE_FIELD.load(Ordering::Relaxed) != 0,
+            TXN_DRAW.load(Ordering::Relaxed),
         ));
     }
     let batch_ty = get_type(
@@ -1774,6 +1807,68 @@ fn entry_touch(width: i32, height: i32) -> Rect {
     }
 }
 
+/// One frame: borrow the last vanilla layout object, aim it at our entry slot,
+/// let the game's own button renderer draw it, then restore the Location.
+/// Returns true when the native draw was invoked (the caller skips its row).
+#[inline(never)]
+unsafe fn try_native_entry(menu: &Menu) -> bool {
+    let draw_ptr = TXN_DRAW.load(Ordering::Relaxed);
+    let layout = VANILLA_LAST.load(Ordering::Relaxed) as Handle;
+    let field = LOCATION_FIELD.load(Ordering::Relaxed) as Handle;
+    let label = if menu._roots.is_empty() {
+        ptr::null_mut()
+    } else {
+        menu._roots[0]
+    };
+    if draw_ptr == 0 || layout.is_null() || field.is_null() || label.is_null() {
+        return false;
+    }
+    let draw: unsafe extern "C" fn(
+        Handle,
+        Handle,
+        Handle,
+        u8,
+        *mut f32,
+        u8,
+        u8,
+        u8,
+        u8,
+        Handle,
+    ) -> i32 = std::mem::transmute(draw_ptr);
+    let Some(mut location) = read_value::<[f32; 2]>(field, layout) else {
+        return false;
+    };
+    let mut target = [
+        VANILLA_X.load(Ordering::Relaxed) as f32,
+        (VANILLA_Y0.load(Ordering::Relaxed) + VANILLA_STEP.load(Ordering::Relaxed) * 6) as f32,
+    ];
+    let Some(setter) = super::patchlib_field_set_value else {
+        return false;
+    };
+    setter(field, layout, ptr::from_mut(&mut target).cast());
+    let mut scale = 1.0f32;
+    let rc = draw(
+        layout,
+        ptr::null_mut(),
+        label,
+        0,
+        &mut scale,
+        0,
+        0,
+        0,
+        0,
+        ptr::null_mut(),
+    );
+    setter(field, layout, ptr::from_mut(&mut location).cast());
+    if !NATIVE_ENTRY_TRIED.swap(true, Ordering::Relaxed) {
+        trace_line(&format!(
+            "native entry draw rc={rc} at {:.0},{:.0}",
+            target[0], target[1]
+        ));
+    }
+    true
+}
+
 unsafe fn set_mouse_left(value: bool) {
     let setter = MOUSE_LEFT_SETTER.load(Ordering::Relaxed);
     if setter == 0 {
@@ -1849,6 +1944,7 @@ unsafe fn dump_vanilla_layout() {
                     {
                         let count = length(items);
                         trace_line(&format!("vanilla: {count} items"));
+                        VANILLA_COUNT.store(count as i32, Ordering::Relaxed);
                         for index in 0..count.min(12) {
                             let mut item: Handle = ptr::null_mut();
                             if !at(items, index, ptr::from_mut(&mut item).cast()) || item.is_null()
@@ -1859,6 +1955,7 @@ unsafe fn dump_vanilla_layout() {
                             if item.is_null() {
                                 continue;
                             }
+                            VANILLA_LAST.store(item as usize, Ordering::Relaxed);
                             let location = read_value::<[f32; 2]>(location_field, item)
                                 .unwrap_or([-1.0, -1.0]);
                             let scale = read_value::<f32>(scale_field, item).unwrap_or(-1.0);
@@ -2400,6 +2497,9 @@ unsafe fn draw_menu() {
     }
 
     if !open {
+        if try_native_entry(menu) {
+            return;
+        }
         let row_tex = ensure_row_tex(menu.create_tex, entry.w, entry.h);
         if row_tex.is_null() {
             return;
