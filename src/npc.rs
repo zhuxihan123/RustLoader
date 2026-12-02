@@ -52,9 +52,9 @@ static mut patchlib_dictionary_set_value: Option<
 #[no_mangle]
 pub(super) static mut patchlib_array_length: Option<unsafe extern "C" fn(Handle) -> usize> = None;
 #[no_mangle]
-static mut patchlib_array_create: Option<unsafe extern "C" fn(usize, Handle) -> Handle> = None;
+pub(super) static mut patchlib_array_create: Option<unsafe extern "C" fn(usize, Handle) -> Handle> = None;
 #[no_mangle]
-static mut terraria_asset_get_generic_class: Option<unsafe extern "C" fn(Handle) -> Handle> = None;
+pub(super) static mut terraria_asset_get_generic_class: Option<unsafe extern "C" fn(Handle) -> Handle> = None;
 #[no_mangle]
 pub(super) static mut patchlib_array_set: Option<
     unsafe extern "C" fn(Handle, usize, Handle) -> bool,
@@ -64,7 +64,7 @@ pub(super) static mut patchlib_array_at: Option<
     unsafe extern "C" fn(Handle, usize, Handle) -> bool,
 > = None;
 #[no_mangle]
-static mut patchlib_type_get_inner_type: Option<
+pub(super) static mut patchlib_type_get_inner_type: Option<
     unsafe extern "C" fn(Handle, *const c_char) -> Handle,
 > = None;
 #[no_mangle]

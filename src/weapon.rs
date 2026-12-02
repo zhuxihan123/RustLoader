@@ -41,6 +41,8 @@ slot!(
     terraria_language_manager_unregister_callback,
     unsafe extern "C" fn(extern "C" fn(c_int) -> *const c_char) -> bool
 );
+slot!(pub(super) terraria_texture2d_get_width, unsafe extern "C" fn(Handle) -> c_int);
+slot!(pub(super) terraria_texture2d_get_height, unsafe extern "C" fn(Handle) -> c_int);
 slot!(
     pub(super) terraria_texture2d_create,
     unsafe extern "C" fn(c_int, c_int, c_int, *mut u8, usize) -> Handle
@@ -69,6 +71,7 @@ slot!(
     pub(super) patchlib_type_get_method_by_param_count,
     unsafe extern "C" fn(Handle, *const c_char, c_int) -> Handle
 );
+slot!(pub(super) patchlib_constructor_invoke, unsafe extern "C" fn(Handle, *mut Handle, *mut Handle) -> bool);
 slot!(
     pub(super) patchlib_method_invoke_args,
     unsafe extern "C" fn(Handle, Handle, Handle, *mut Handle) -> bool

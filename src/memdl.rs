@@ -39,11 +39,15 @@ fn error(fallback: &str) -> String {
 
 impl Library {
     pub(super) unsafe fn new(path: &Path) -> Result<Self, String> {
+        let image = fs::read(path).map_err(|err| err.to_string())?;
+        Self::from_image(image, 1)
+    }
+
+    pub(super) unsafe fn from_image(image: Vec<u8>, flags: c_int) -> Result<Self, String> {
         let (Some(open), Some(sym), Some(close)) = (memdl_open, memdl_sym, memdl_close) else {
             return Err("TEFKernel memdl API slots were not populated".into());
         };
-        let image = fs::read(path).map_err(|err| err.to_string())?;
-        let handle = open(image.as_ptr(), image.len(), 1);
+        let handle = open(image.as_ptr(), image.len(), flags);
         if handle.is_null() {
             return Err(error("memdl_open returned a null handle"));
         }

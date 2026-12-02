@@ -94,6 +94,12 @@ struct Config {
     api_version: c_int,
     #[serde(default)]
     multiplayer_safe: bool,
+    #[serde(default = "default_hot_reload")]
+    hot_reload: bool,
+}
+
+fn default_hot_reload() -> bool {
+    true
 }
 
 struct LoadedMod {
@@ -104,6 +110,7 @@ struct LoadedMod {
     initialized: bool,
     /// 初始化失败且注销未完成：cleanup 已经跑过，下次只重试注销。
     cleanup_pending: bool,
+    hot_reload: bool,
     /// 模组清单里声明的 api_version：诊断 init 失败时用，也是传给模组的
     /// RawContext.abi_version（协商版本，不是宿主上限）。
     declared_abi: c_int,
@@ -214,6 +221,149 @@ unsafe fn retry_quarantined() {
 fn mods() -> &'static Mutex<Mods> {
     static MODS: OnceLock<Mutex<Mods>> = OnceLock::new();
     MODS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const WORKSHOP_LOADED: u32 = 1;
+const WORKSHOP_CLEANUP_PENDING: u32 = 2;
+
+fn workshop_mod_snapshot() -> Result<Vec<(CString, u32)>, c_int> {
+    let mods = mods().try_lock().map_err(|_| ERROR)?;
+    let mut snapshot = Vec::with_capacity(mods.len());
+    for entry in mods.values() {
+        let state = if entry.cleanup_pending {
+            WORKSHOP_CLEANUP_PENDING
+        } else if entry.initialized {
+            WORKSHOP_LOADED
+        } else {
+            0
+        };
+        snapshot.push((entry._strings[0].clone(), state));
+    }
+    snapshot.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(snapshot)
+}
+
+fn workshop_mod_config(loader_dir: &Path, id: &str) -> Option<Config> {
+    if !dev_id_allowed(id) || matches!(id, "." | "..") {
+        return None;
+    }
+    let bytes = fs::read(loader_dir.join("mod").join(id)).ok()?;
+    let config: Config = serde_json::from_slice(&bytes).ok()?;
+    if !(2..=ABI_VERSION).contains(&config.api_version)
+        || config.version_code < 1
+        || config.version.trim().is_empty()
+        || config.lib_name.is_empty()
+        || !config
+            .lib_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return None;
+    }
+    library_path(&loader_dir.join("private").join(id), &config.lib_name).ok()?;
+    Some(config)
+}
+
+fn workshop_mod_can_toggle(loader_dir: &Path, id: &str) -> bool {
+    if let Ok(mods) = mods().try_lock() {
+        if let Some(module) = mods.get(id.as_bytes()) {
+            return module.hot_reload && !module.cleanup_pending;
+        }
+    }
+    workshop_mod_config(loader_dir, id).is_some_and(|config| config.hot_reload)
+}
+
+unsafe fn workshop_set_mod(loader_dir: &Path, name: &str, enabled: bool) -> Result<(), c_int> {
+    if !dev_id_allowed(name) || matches!(name, "." | "..") {
+        return Err(INVALID);
+    }
+    let id = CString::new(name).map_err(|_| INVALID)?;
+    let mut mods = mods().try_lock().map_err(|_| ERROR)?;
+    if quarantined_contains(id.to_bytes()) {
+        return Err(ERROR);
+    }
+    if !mods.contains_key(id.to_bytes()) {
+        if !enabled {
+            return Ok(());
+        }
+        if !workshop_mod_config(loader_dir, name).is_some_and(|config| config.hot_reload) {
+            return Err(INVALID);
+        }
+        let path = CString::new(
+            loader_dir
+                .join("mod")
+                .join(name)
+                .to_string_lossy()
+                .as_bytes(),
+        )
+        .map_err(|_| INVALID)?;
+        let dir = CString::new(
+            loader_dir
+                .join("private")
+                .join(name)
+                .to_string_lossy()
+                .as_bytes(),
+        )
+        .map_err(|_| INVALID)?;
+        let manifest = Manifest {
+            path: path.as_ptr(),
+            mod_id: id.as_ptr(),
+            private_dir: dir.as_ptr(),
+            logs_dir: ptr::null(),
+        };
+        let module = open_mod(&manifest, &id)?;
+        if !module.hot_reload {
+            return Err(INVALID);
+        }
+        mods.insert(id.to_bytes().to_vec(), Box::new(module));
+    }
+    let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
+    if !module.hot_reload {
+        return Err(INVALID);
+    }
+    if enabled {
+        return initialize_mod(&id, module);
+    }
+    if module.initialized {
+        (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+        module.initialized = false;
+    }
+    // Keep the image and its metadata alive for engine references and reactivation.
+    module.cleanup_pending = !rollback(&id, module._strings[2].as_ptr()).is_empty();
+    if module.cleanup_pending {
+        Err(ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// Enumerates this loader's in-process mod records for a workshop host.
+/// State bits are loaded (1) and cleanup pending (2). Capability bits are
+/// currently zero. The host combines each ID with its provider ID.
+/// The visitor runs after releasing the loader lock and returns zero to stop.
+/// The ID is valid only for the duration of the visitor call.
+///
+/// # Safety
+/// The caller must provide a valid C visitor and keep user_data valid for
+/// every visitor call.
+#[no_mangle]
+pub unsafe extern "C" fn rustloader_workshop_visit_v1(
+    visitor: Option<unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32) -> c_int>,
+    user_data: *mut c_void,
+) -> c_int {
+    let Some(visitor) = visitor else {
+        return INVALID;
+    };
+    let snapshot = match workshop_mod_snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(code) => return code,
+    };
+    for (id, state) in snapshot {
+        if visitor(user_data, id.as_ptr(), state, 0) == 0 {
+            break;
+        }
+    }
+    OK
 }
 
 unsafe fn mod_id(manifest: &Manifest) -> Result<&CStr, c_int> {
@@ -535,6 +685,7 @@ unsafe fn open_mod(manifest: &Manifest, id: &CStr) -> Result<LoadedMod, c_int> {
         cleanup,
         initialized: false,
         cleanup_pending: false,
+        hot_reload: config.hot_reload,
         declared_abi: config.api_version,
         context: RawContextV25 {
             base: RawContextV24 {
@@ -709,32 +860,52 @@ unsafe extern "C" fn load_mod(manifest: *mut Manifest) -> c_int {
 unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
     operate(manifest, |_manifest, id, mods| {
         let module = mods.get_mut(id.to_bytes()).ok_or(MISSING)?;
-        if module.cleanup_pending {
-            // 上一次初始化失败且注销没做完。内核可能不经 load_mod 再次调用
-            // init_mod：这里只重试注销，绝不重复 init，也不再调用 cleanup
-            // （cleanup 在失败分支里已经跑过一次，重复调用会 double-free）。
-            if rollback(id, module._strings[2].as_ptr()).is_empty() {
-                module.cleanup_pending = false;
-            }
-            return Err(ERROR);
+        initialize_mod(id, module)
+    })
+}
+
+unsafe fn initialize_mod(id: &CStr, module: &mut LoadedMod) -> Result<(), c_int> {
+    if module.cleanup_pending {
+        // 上一次初始化失败且注销没做完。内核可能不经 load_mod 再次调用
+        // init_mod：这里只重试注销，绝不重复 init，也不再调用 cleanup
+        // （cleanup 在失败分支里已经跑过一次，重复调用会 double-free）。
+        if rollback(id, module._strings[2].as_ptr()).is_empty() {
+            module.cleanup_pending = false;
         }
-        if !module.initialized {
-            let pending = recipes::begin(id);
-            let code = (module.init)(std::ptr::from_ref(&module.context).cast());
-            if code != OK {
-                (module.cleanup)(std::ptr::from_ref(&module.context).cast());
-                // 与 dev_scan 对齐：先撤销未提交配方事务，再统计回滚残余，
-                // 这样计数行反映的是撤销完成后的状态。
-                drop(pending);
-                let failed = rollback(id, module._strings[2].as_ptr());
-                // 旧版 SDK 的 export_mod 宏在 abi_version 超范围时会直接返回 -1，
-                // 走不到 init 也就没有 mod 自己的日志；这里把判断依据补上。
+        return Err(ERROR);
+    }
+    if !module.initialized {
+        let pending = recipes::begin(id);
+        let code = (module.init)(std::ptr::from_ref(&module.context).cast());
+        if code != OK {
+            (module.cleanup)(std::ptr::from_ref(&module.context).cast());
+            // 与 dev_scan 对齐：先撤销未提交配方事务，再统计回滚残余，
+            // 这样计数行反映的是撤销完成后的状态。
+            drop(pending);
+            let failed = rollback(id, module._strings[2].as_ptr());
+            // 旧版 SDK 的 export_mod 宏在 abi_version 超范围时会直接返回 -1，
+            // 走不到 init 也就没有 mod 自己的日志；这里把判断依据补上。
+            let message = format!(
+                "init failed for {}: manifest_api={} negotiated={} host_max={} code={code}",
+                id.to_string_lossy(),
+                module.declared_abi,
+                module.declared_abi,
+                ABI_VERSION,
+            );
+            write_log(
+                module._strings[2].as_ptr(),
+                2,
+                message.as_ptr(),
+                message.len(),
+            );
+            if !failed.is_empty() {
+                // 模块仍留在 mods 里，库不会卸载；把"清理未完成"记下来，
+                // 下次加载/卸载时只重试注销，不再跑 init 或 cleanup。
+                module.cleanup_pending = true;
                 let message = format!(
-                    "init failed for {}: manifest_api={} negotiated={} host_max={} code={code}",
+                    "init failed for {}; cleanup incomplete ({}), module kept loaded",
                     id.to_string_lossy(),
-                    module.declared_abi,
-                    module.declared_abi,
-                    ABI_VERSION,
+                    failed.join("/")
                 );
                 write_log(
                     module._strings[2].as_ptr(),
@@ -742,29 +913,13 @@ unsafe extern "C" fn init_mod(manifest: *mut Manifest) -> c_int {
                     message.as_ptr(),
                     message.len(),
                 );
-                if !failed.is_empty() {
-                    // 模块仍留在 mods 里，库不会卸载；把"清理未完成"记下来，
-                    // 下次加载/卸载时只重试注销，不再跑 init 或 cleanup。
-                    module.cleanup_pending = true;
-                    let message = format!(
-                        "init failed for {}; cleanup incomplete ({}), module kept loaded",
-                        id.to_string_lossy(),
-                        failed.join("/")
-                    );
-                    write_log(
-                        module._strings[2].as_ptr(),
-                        2,
-                        message.as_ptr(),
-                        message.len(),
-                    );
-                }
-                return Err(ERROR);
             }
-            pending.commit();
-            module.initialized = true;
+            return Err(ERROR);
         }
-        Ok(())
-    })
+        pending.commit();
+        module.initialized = true;
+    }
+    Ok(())
 }
 
 impl Drop for LoadedMod {
@@ -813,7 +968,46 @@ unsafe extern "C" fn multiplayer_info(manifest: *mut Manifest) -> *const Multipl
         .map_or(ptr::null(), |module| &module.info)
 }
 
-extern "C" fn init_loader(_: *mut c_void) -> c_int {
+#[repr(C)]
+struct LoaderEntry {
+    info: *mut c_void,
+    ops: *mut c_void,
+    package: *mut c_void,
+    private_dir: *const c_char,
+    logs_dir: *const c_char,
+}
+
+extern "C" fn init_loader(entry: *mut c_void) -> c_int {
+    static WORKSHOP_LOGS: OnceLock<CString> = OnceLock::new();
+    unsafe {
+        if let Some(entry) = entry.cast::<LoaderEntry>().as_ref() {
+            let files = [entry.private_dir, entry.logs_dir]
+                .into_iter()
+                .find_map(|value| {
+                    let path = path_text(value).ok()?;
+                    Path::new(&path)
+                        .ancestors()
+                        .find(|part| {
+                            part.file_name()
+                                .is_some_and(|name| name == "modloader" || name == "mods")
+                        })?
+                        .parent()
+                        .map(Path::to_path_buf)
+                });
+            if let Some(files) = files {
+                let logs = files
+                    .join("mods")
+                    .join(LOADER_ID)
+                    .join("logs")
+                    .join("workshop");
+                let _ = fs::create_dir_all(&logs);
+                if let Ok(path) = CString::new(logs.to_string_lossy().as_bytes()) {
+                    let logs = WORKSHOP_LOGS.get_or_init(|| path);
+                    npc::menu::install_once(logs.as_ptr());
+                }
+            }
+        }
+    }
     OK
 }
 
@@ -852,8 +1046,8 @@ extern "C" fn cleanup_loader(_: *mut c_void) -> c_int {
 extern "C" fn loader_info() -> *const LoaderInfo {
     static INFO: LoaderInfo = LoaderInfo {
         pkg_id: c"zhuxihan123.rustloader".as_ptr(),
-        version_code: 173,
-        version: c"0.1.173".as_ptr(),
+        version_code: 222,
+        version: c"0.1.222".as_ptr(),
         api_version: 1,
         plugin_dependencies_sizes: 0,
         plugin_dependencies: ptr::null(),

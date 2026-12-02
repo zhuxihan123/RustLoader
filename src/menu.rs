@@ -15,6 +15,8 @@
 //! `rustloader.log`.
 
 use super::*;
+#[path = "workshop_font.rs"]
+mod workshop_font;
 use std::{
     fs::OpenOptions,
     io::Write,
@@ -121,44 +123,1061 @@ unsafe fn scan_assets_once() {
     if sources.is_null() {
         return;
     }
-    // `_sources` is declared IEnumerable<IContentSource>. `list_get_array`
-    // returning null only proves the value is not laid out as List<T>; it does
-    // not prove the value is not itself an array (41 号评审: record the actual
-    // runtime type, do not infer from a single failed call). Read the value
-    // directly as an array next, and stop if the length is implausible.
-    let mut candidate = sources;
-    if let Some(list_array) = super::town_mood::patchlib_list_get_array {
-        let array = list_array(sources);
-        emit("assets_list_array", array as usize);
-        if !array.is_null() {
-            candidate = array;
-        }
+    let set_sources = weapon::patchlib_type_get_method_by_param_count
+        .map(|lookup| lookup(repo_type, c"SetSources".as_ptr(), 2))
+        .unwrap_or(ptr::null_mut());
+    emit("workshop_assets_set_sources", set_sources as usize);
+    // IEnumerable is an interface. Its implementation must be established
+    // before using an array API with the runtime value.
+}
+
+#[repr(C)]
+struct WorkshopTypeVector {
+    data: Handle,
+    size: usize,
+    capacity: usize,
+    elem_size: usize,
+}
+
+#[no_mangle]
+static mut tefstd_vector_init: Option<
+    unsafe extern "C" fn(*mut WorkshopTypeVector, usize) -> bool,
+> = None;
+#[no_mangle]
+static mut tefstd_vector_push_back: Option<
+    unsafe extern "C" fn(*mut WorkshopTypeVector, *const c_void) -> bool,
+> = None;
+#[no_mangle]
+static mut tefstd_vector_destroy: Option<unsafe extern "C" fn(*mut WorkshopTypeVector)> = None;
+#[no_mangle]
+static mut patchlib_type_get_mono_type: Option<unsafe extern "C" fn(Handle) -> Handle> = None;
+#[no_mangle]
+static mut patchlib_method_make_generic_instance: Option<
+    unsafe extern "C" fn(Handle, *const WorkshopTypeVector) -> Handle,
+> = None;
+
+unsafe fn workshop_repository_asset(path: &str, texture_type: Handle) -> Option<Handle> {
+    static REQUEST: OnceLock<usize> = OnceLock::new();
+    let get_type = weapon::patchlib_type_get_type?;
+    let get_field = weapon::patchlib_type_get_field?;
+    let get_method = weapon::patchlib_type_get_method_by_param_count?;
+    let invoke = weapon::patchlib_method_invoke_args?;
+    let request = *REQUEST.get_or_init(|| {
+        let resolve = || -> Option<Handle> {
+            let repo = get_type(c"ReLogic.Content".as_ptr(), c"AssetRepository".as_ptr());
+            if repo.is_null() {
+                return None;
+            }
+            let request = get_method(repo, c"Request".as_ptr(), 2);
+            let mono = patchlib_type_get_mono_type?(texture_type);
+            if request.is_null() || mono.is_null() {
+                return None;
+            }
+            let init = tefstd_vector_init?;
+            let push = tefstd_vector_push_back?;
+            let destroy = tefstd_vector_destroy?;
+            let inflate = patchlib_method_make_generic_instance?;
+            let mut args = WorkshopTypeVector {
+                data: ptr::null_mut(),
+                size: 0,
+                capacity: 0,
+                elem_size: 0,
+            };
+            if !init(&mut args, std::mem::size_of::<Handle>()) {
+                return None;
+            }
+            let method = if push(&mut args, ptr::from_ref(&mono).cast()) {
+                inflate(request, &args)
+            } else {
+                ptr::null_mut()
+            };
+            destroy(&mut args);
+            Some(method)
+        };
+        resolve().unwrap_or(ptr::null_mut()) as usize
+    }) as Handle;
+    if request.is_null() {
+        trace_line("workshop: repository texture request binding unavailable");
+        return None;
     }
-    emit("assets_direct_array", sources as usize);
-    let (Some(len), Some(at)) = (patchlib_array_length, patchlib_array_at) else {
-        emit("assets_no_array_api", 0);
+    let main = get_type(c"Terraria".as_ptr(), c"Main".as_ptr());
+    if main.is_null() {
+        return None;
+    }
+    let repo = read_value::<Handle>(get_field(main, c"Assets".as_ptr()), ptr::null_mut())
+        .filter(|repo| !repo.is_null())?;
+    let name = CString::new(path).ok()?;
+    let mut name = patchlib_string_create?(name.as_ptr());
+    if name.is_null() {
+        return None;
+    }
+    let mut mode = 1_i32; // AssetRequestMode.ImmediateLoad
+    let mut args = [
+        ptr::from_mut(&mut name).cast(),
+        ptr::from_mut(&mut mode).cast(),
+    ];
+    let mut asset: Handle = ptr::null_mut();
+    (invoke(
+        request,
+        repo,
+        ptr::from_mut(&mut asset).cast(),
+        args.as_mut_ptr(),
+    ) && !asset.is_null())
+    .then_some(asset)
+}
+
+fn workshop_asset_path(path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    let (root, relative) = path.split_once('/')?;
+    let (stem, extension) = relative.rsplit_once('.')?;
+    (root.eq_ignore_ascii_case("content") && extension.eq_ignore_ascii_case("png"))
+        .then(|| stem.to_owned())
+}
+
+static WORKSHOP_LAYOUT_TEXTURE_ID: AtomicUsize = AtomicUsize::new(0);
+static WORKSHOP_LAYOUT_TEXTURES: Mutex<std::collections::BTreeMap<String, (usize, bool)>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+extern "C" fn workshop_layout_texture(
+    layout: Handle,
+    _: *mut Handle,
+    result: Handle,
+    _: *const c_void,
+) {
+    if layout.is_null() || result.is_null() {
+        return;
+    }
+    let Ok(mut textures) = WORKSHOP_LAYOUT_TEXTURES.try_lock() else {
         return;
     };
-    let count = len(candidate);
-    emit(&format!("assets_array_len_{count}"), 0);
-    if !(0..=64).contains(&count) {
-        emit("assets_array_len_out_of_range", 0);
+    if textures.is_empty() {
         return;
     }
-    for index in 0..count {
-        let mut source: Handle = ptr::null_mut();
-        let ok = at(candidate, index, ptr::from_mut(&mut source).cast());
-        emit(
-            &format!("assets_source_{index}"),
-            if ok { source as usize } else { 0 },
-        );
+    unsafe {
+        let field = WORKSHOP_LAYOUT_TEXTURE_ID.load(Ordering::Acquire) as Handle;
+        let Some(id) = read_value::<Handle>(field, layout).filter(|id| !id.is_null()) else {
+            return;
+        };
+        let Some(string) = super::town_mood::patchlib_string_cstr else {
+            return;
+        };
+        let raw = string(id);
+        if raw.is_null() {
+            return;
+        }
+        let id = CStr::from_ptr(raw).to_bytes();
+        let mut normalized = [0_u8; 512];
+        if id.len() > normalized.len() {
+            return;
+        }
+        for (out, input) in normalized.iter_mut().zip(id) {
+            *out = if *input == b'\\' {
+                b'/'
+            } else {
+                input.to_ascii_lowercase()
+            };
+        }
+        let Ok(path) = std::str::from_utf8(&normalized[..id.len()]) else {
+            return;
+        };
+        let path = path.strip_prefix("content/").unwrap_or(path);
+        if let Some((texture, logged)) = textures.get_mut(path) {
+            *result.cast::<Handle>() = *texture as Handle;
+            if !*logged {
+                *logged = true;
+                trace_line(&format!("workshop: PE layout used replacement for {path}"));
+            }
+        }
     }
+}
+
+unsafe fn install_workshop_layout_textures() -> bool {
+    if WORKSHOP_LAYOUT_TEXTURE_ID.load(Ordering::Acquire) != 0 {
+        return true;
+    }
+    let (Some(get_type), Some(get_field), Some(get_method), Some(install)) = (
+        weapon::patchlib_type_get_type,
+        weapon::patchlib_type_get_field,
+        weapon::patchlib_type_get_method_by_param_count,
+        weapon::patchlib_install_prepost_hook,
+    ) else {
+        return false;
+    };
+    let ty = get_type(c"".as_ptr(), c"Texture_Layout".as_ptr());
+    if ty.is_null() {
+        return false;
+    }
+    let field = get_field(ty, c"TextureId".as_ptr());
+    let method = get_method(ty, c"get_Texture".as_ptr(), 0);
+    if field.is_null()
+        || method.is_null()
+        || install(method, None, Some(workshop_layout_texture)) < 0
+    {
+        return false;
+    }
+    WORKSHOP_LAYOUT_TEXTURE_ID.store(field as usize, Ordering::Release);
+    true
+}
+
+fn publish_workshop_layout_textures(textures: &[WorkshopTexture]) {
+    if let Ok(mut active) = WORKSHOP_LAYOUT_TEXTURES.lock() {
+        *active = textures
+            .iter()
+            .filter_map(|texture| {
+                let path = texture.layout_path.as_ref()?;
+                Some((
+                    path.to_ascii_lowercase(),
+                    (texture.replacement as usize, false),
+                ))
+            })
+            .collect();
+    }
+}
+
+struct WorkshopTexture {
+    array: Option<(Handle, usize)>,
+    repository_asset: Handle,
+    layout_path: Option<String>,
+    field: Handle,
+    original: Handle,
+    replacement: Handle,
+    value_field: Handle,
+    title: bool,
+    native_title: bool,
+    _roots: [Handle; 3],
+}
+
+fn decode_workshop_png(entry: impl std::io::Read) -> Option<(i32, i32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new_with_limits(
+        entry,
+        png::Limits {
+            bytes: 32 * 1024 * 1024,
+        },
+    );
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if !(1..=4096).contains(&info.width)
+        || !(1..=4096).contains(&info.height)
+        || u64::from(info.width) * u64::from(info.height) > 4_194_304
+    {
+        return None;
+    }
+    let mut decoded = vec![0; reader.output_buffer_size()];
+    let output = reader.next_frame(&mut decoded).ok()?;
+    let mut rgba = Vec::with_capacity(output.width as usize * output.height as usize * 4);
+    for row in decoded[..output.buffer_size()]
+        .chunks_exact(output.line_size)
+        .rev()
+    {
+        match output.color_type {
+            png::ColorType::Rgba => rgba.extend_from_slice(row),
+            png::ColorType::Rgb => {
+                for pixel in row.chunks_exact(3) {
+                    rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                for pixel in row.chunks_exact(2) {
+                    rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for &channel in row {
+                    rgba.extend_from_slice(&[channel, channel, channel, 255]);
+                }
+            }
+            png::ColorType::Indexed => return None,
+        }
+    }
+    Some((output.width as i32, output.height as i32, rgba))
+}
+
+unsafe fn workshop_texture_size(texture: Handle) -> Option<(i32, i32)> {
+    if texture.is_null() {
+        return None;
+    }
+    let width = weapon::terraria_texture2d_get_width?(texture);
+    let height = weapon::terraria_texture2d_get_height?(texture);
+    (width > 1 && height > 1).then_some((width, height))
+}
+
+unsafe fn workshop_native_title_ready(texture: Handle) -> Option<bool> {
+    let ty = weapon::terraria_texture2d_get_class?();
+    if ty.is_null() || texture.is_null() {
+        return None;
+    }
+    let method = weapon::patchlib_type_get_method_by_param_count?;
+    let invoke = weapon::patchlib_method_invoke_args?;
+    let get_texture = method(ty, c"get_UnityTexture".as_ptr(), 0);
+    let get_width = method(ty, c"get_UnityTextureWidth".as_ptr(), 0);
+    let get_height = method(ty, c"get_UnityTextureHeight".as_ptr(), 0);
+    if [get_texture, get_width, get_height].contains(&ptr::null_mut()) {
+        return None;
+    }
+    let mut unity: Handle = ptr::null_mut();
+    if !invoke(
+        get_texture,
+        texture,
+        ptr::from_mut(&mut unity).cast(),
+        ptr::null_mut(),
+    ) {
+        return None;
+    }
+    if unity.is_null() {
+        return Some(false);
+    }
+    let mut width = 0_i32;
+    let mut height = 0_i32;
+    if !invoke(
+        get_width,
+        texture,
+        ptr::from_mut(&mut width).cast(),
+        ptr::null_mut(),
+    ) || !invoke(
+        get_height,
+        texture,
+        ptr::from_mut(&mut height).cast(),
+        ptr::null_mut(),
+    ) {
+        return None;
+    }
+    Some(width > 1 && height > 1)
+}
+
+unsafe fn workshop_atlas_asset(path: &str) -> Option<(Handle, Handle)> {
+    let get_type = weapon::patchlib_type_get_type?;
+    let method = weapon::patchlib_type_get_method_by_param_count?;
+    let named = patchlib_type_get_method_by_param_names?;
+    let pointer = super::patchlib_method_get_pointer?;
+    let construct = weapon::patchlib_constructor_invoke?;
+    let create_asset = weapon::terraria_asset_create?;
+    let root = super::patchlib_object_root?;
+    let texture_type = weapon::terraria_texture2d_get_class?();
+    let atlas_type = get_type(c"".as_ptr(), c"TextureAtlasDB".as_ptr());
+    if texture_type.is_null() || atlas_type.is_null() {
+        return None;
+    }
+    let lookup = method(atlas_type, c"LoadTexture".as_ptr(), 3);
+    let params = [c"textureAtlas".as_ptr(), c"entry".as_ptr()];
+    let constructor = named(texture_type, c".ctor".as_ptr(), 2, params.as_ptr());
+    if lookup.is_null() || constructor.is_null() {
+        return None;
+    }
+    let address = pointer(lookup);
+    if address.is_null() {
+        return None;
+    }
+    let qualified = CString::new(format!("Content/{path}")).ok()?;
+    let key = patchlib_string_create?(qualified.as_ptr());
+    if key.is_null() {
+        return None;
+    }
+    // PE IL2CPP passes both managed out references directly as writable slots.
+    // The generic TEF invoker dereferences them and passed null in build 203.
+    let load: unsafe extern "C" fn(Handle, *mut Handle, *mut Handle, Handle) -> bool =
+        std::mem::transmute(address);
+    let mut atlas: Handle = ptr::null_mut();
+    let mut entry: Handle = ptr::null_mut();
+    if !load(key, &mut atlas, &mut entry, lookup) || atlas.is_null() || entry.is_null() {
+        return None;
+    }
+    let mut args = [
+        ptr::from_mut(&mut atlas).cast(),
+        ptr::from_mut(&mut entry).cast(),
+    ];
+    let mut texture: Handle = ptr::null_mut();
+    if !construct(constructor, &mut texture, args.as_mut_ptr()) || texture.is_null() {
+        trace_line(&format!(
+            "workshop: native atlas constructor failed for {path}"
+        ));
+        return None;
+    }
+    let asset = create_asset(texture_type, texture);
+    if asset.is_null() {
+        return None;
+    }
+    let asset_root = root(asset);
+    if asset_root.is_null() {
+        return None;
+    }
+    if path.to_ascii_lowercase().starts_with("images/logo") {
+        trace_line(&format!(
+            "workshop: native atlas title ready for validation: {path}"
+        ));
+    }
+    Some((asset, asset_root))
+}
+
+/// Standalone PE resources do not have a TextureAtlasDB entry. Load them
+/// through Unity and use PE's own wrapper constructor, outside the TEF hook
+/// on ContentManager.LoadTexture2D.
+unsafe fn workshop_builtin_texture(path: &str) -> Option<(Handle, Handle)> {
+    let get_type = weapon::patchlib_type_get_type?;
+    let method = weapon::patchlib_type_get_method_by_param_count?;
+    let invoke = weapon::patchlib_method_invoke_args?;
+    let string = patchlib_string_create?;
+    let root = super::patchlib_object_root?;
+    let unroot = super::patchlib_object_unroot?;
+    let system_type = get_type(c"System".as_ptr(), c"Type".as_ptr());
+    let resources = get_type(c"UnityEngine".as_ptr(), c"Resources".as_ptr());
+    let manager = get_type(
+        c"Microsoft.Xna.Framework.Content".as_ptr(),
+        c"ContentManager".as_ptr(),
+    );
+    if [system_type, resources, manager].contains(&ptr::null_mut()) {
+        return None;
+    }
+    let get_type_object = method(system_type, c"GetType".as_ptr(), 1);
+    let load = method(resources, c"Load".as_ptr(), 2);
+    let wrap = method(manager, c"CreateTextureAsset".as_ptr(), 1);
+    if [get_type_object, load, wrap].contains(&ptr::null_mut()) {
+        return None;
+    }
+    let mut type_name = string(c"UnityEngine.Texture2D, UnityEngine.CoreModule".as_ptr());
+    if type_name.is_null() {
+        return None;
+    }
+    let mut texture_type: Handle = ptr::null_mut();
+    let mut args = [ptr::from_mut(&mut type_name).cast()];
+    if !invoke(
+        get_type_object,
+        ptr::null_mut(),
+        ptr::from_mut(&mut texture_type).cast(),
+        args.as_mut_ptr(),
+    ) || texture_type.is_null()
+    {
+        return None;
+    }
+    let qualified = format!("Content/{path}");
+    let mut unity: Handle = ptr::null_mut();
+    for candidate in [qualified.as_str(), path] {
+        let name = CString::new(candidate).ok()?;
+        let mut name = string(name.as_ptr());
+        if name.is_null() {
+            return None;
+        }
+        let mut args = [
+            ptr::from_mut(&mut name).cast(),
+            ptr::from_mut(&mut texture_type).cast(),
+        ];
+        if invoke(
+            load,
+            ptr::null_mut(),
+            ptr::from_mut(&mut unity).cast(),
+            args.as_mut_ptr(),
+        ) && !unity.is_null()
+        {
+            break;
+        }
+        unity = ptr::null_mut();
+    }
+    if unity.is_null() {
+        trace_line(&format!("workshop: no built-in Unity texture for {path}"));
+    }
+    if unity.is_null() {
+        return None;
+    }
+    let unity_root = root(unity);
+    if unity_root.is_null() {
+        return None;
+    }
+    let value = (|| {
+        let mut texture: Handle = ptr::null_mut();
+        let mut args = [ptr::from_mut(&mut unity).cast()];
+        if !invoke(
+            wrap,
+            ptr::null_mut(),
+            ptr::from_mut(&mut texture).cast(),
+            args.as_mut_ptr(),
+        ) || workshop_texture_size(texture).is_none()
+        {
+            return None;
+        }
+        let asset =
+            weapon::terraria_asset_create?(weapon::terraria_texture2d_get_class?(), texture);
+        let asset_root = if asset.is_null() {
+            ptr::null_mut()
+        } else {
+            root(asset)
+        };
+        (!asset_root.is_null()).then_some((asset, asset_root))
+    })();
+    unroot(unity_root);
+    if value.is_some() {
+        trace_line(&format!(
+            "workshop: restored standalone Unity resource {path}"
+        ));
+    }
+    value
+}
+
+unsafe fn workshop_vanilla_texture(
+    path: &str,
+    asset_name: Handle,
+    current: Handle,
+) -> Option<(Handle, Handle)> {
+    if let Some(asset) = workshop_atlas_asset(path).or_else(|| workshop_builtin_texture(path)) {
+        return Some(asset);
+    }
+    let get_type = weapon::patchlib_type_get_type?;
+    let get_field = weapon::patchlib_type_get_field?;
+    let method = weapon::patchlib_type_get_method_by_param_count?;
+    let invoke = weapon::patchlib_method_invoke_args?;
+    let construct = weapon::patchlib_constructor_invoke?;
+    let root = super::patchlib_object_root?;
+    let unroot = super::patchlib_object_unroot?;
+    let set = super::patchlib_field_set_value?;
+    let ty = get_type(
+        c"Microsoft.Xna.Framework.Content".as_ptr(),
+        c"ContentManager".as_ptr(),
+    );
+    if ty.is_null() {
+        return None;
+    }
+    let instance = get_field(ty, c"Instance".as_ptr());
+    let ctor = method(ty, c".ctor".as_ptr(), 2);
+    let load = method(ty, c"LoadTexture2D".as_ptr(), 1);
+    let empty = method(ty, c"get_Empty".as_ptr(), 0);
+    if [instance, ctor, load, empty].contains(&ptr::null_mut()) {
+        return None;
+    }
+    let mut live =
+        read_value::<Handle>(instance, ptr::null_mut()).filter(|value| !value.is_null())?;
+    let mut services = read_value::<Handle>(get_field(ty, c"serviceProvider".as_ptr()), live)?;
+    let mut root_path = read_value::<Handle>(get_field(ty, c"p".as_ptr()), live)?;
+    let live_root = root(live);
+    if live_root.is_null() {
+        return None;
+    }
+    // The PE constructor assigns Instance. Restore it immediately, even on failure.
+    let mut args = [
+        ptr::from_mut(&mut services).cast(),
+        ptr::from_mut(&mut root_path).cast(),
+    ];
+    let mut manager = ptr::null_mut();
+    let constructed = construct(ctor, &mut manager, args.as_mut_ptr());
+    let manager_root = if manager.is_null() {
+        ptr::null_mut()
+    } else {
+        root(manager)
+    };
+    set(instance, ptr::null_mut(), ptr::from_mut(&mut live).cast());
+    unroot(live_root);
+    if !constructed || manager_root.is_null() {
+        if !manager_root.is_null() {
+            unroot(manager_root);
+        }
+        trace_line(&format!(
+            "workshop: ContentManager constructor failed for {path}"
+        ));
+        return None;
+    }
+    let value = (|| {
+        // The private LoadTexture2D entry expects the qualified path normally
+        // built by ContentManager.Load<T>. Asset.Name is repository-relative.
+        let registered = if asset_name.is_null() {
+            None
+        } else {
+            super::town_mood::patchlib_string_cstr.and_then(|get| {
+                let value = get(asset_name);
+                (!value.is_null()).then(|| CStr::from_ptr(value).to_string_lossy().into_owned())
+            })
+        };
+        let mut qualified = registered
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(path)
+            .replace('\\', "/");
+        if !qualified.starts_with("Content/") {
+            qualified.insert_str(0, "Content/");
+        }
+        if path.to_ascii_lowercase().starts_with("images/logo") {
+            trace_line(&format!("workshop: native title request {qualified}"));
+        }
+        let name = CString::new(qualified).ok()?;
+        let mut name = patchlib_string_create?(name.as_ptr());
+        if name.is_null() {
+            return None;
+        }
+        let mut args = [ptr::from_mut(&mut name).cast()];
+        let mut texture: Handle = ptr::null_mut();
+        let mut placeholder: Handle = ptr::null_mut();
+        if !invoke(
+            load,
+            manager,
+            ptr::from_mut(&mut texture).cast(),
+            args.as_mut_ptr(),
+        ) {
+            trace_line(&format!("workshop: LoadTexture2D threw for {path}"));
+            return None;
+        }
+        if !invoke(
+            empty,
+            ptr::null_mut(),
+            ptr::from_mut(&mut placeholder).cast(),
+            ptr::null_mut(),
+        ) || texture.is_null()
+            || texture == placeholder
+            || texture == current
+        {
+            trace_line(&format!("workshop: LoadTexture2D returned unusable texture for {path}: texture={texture:p}, placeholder={placeholder:p}"));
+            return None;
+        }
+        let asset =
+            weapon::terraria_asset_create?(weapon::terraria_texture2d_get_class?(), texture);
+        let asset_root = if asset.is_null() {
+            ptr::null_mut()
+        } else {
+            root(asset)
+        };
+        (!asset_root.is_null()).then_some((asset, asset_root))
+    })();
+    unroot(manager_root);
+    value
+}
+
+unsafe fn prepare_workshop_texture(
+    name: &CStr,
+    index: Option<usize>,
+    width: i32,
+    height: i32,
+    pixels: &[u8],
+    overlay: &[WorkshopTexture],
+    vanilla: Option<&str>,
+    path: &str,
+) -> Option<WorkshopTexture> {
+    let get_type = weapon::patchlib_type_get_type?;
+    let get_field = weapon::patchlib_type_get_field?;
+    let root = super::patchlib_object_root?;
+    let unroot = super::patchlib_object_unroot?;
+    weapon::terraria_texture2d_create?;
+    let texture_class = weapon::terraria_texture2d_get_class?();
+    if texture_class.is_null() {
+        return None;
+    }
+    let asset_class = crate::npc::terraria_asset_get_generic_class?(texture_class);
+    if asset_class.is_null() {
+        return None;
+    }
+    let value_field = get_field(asset_class, c"Value".as_ptr());
+    if value_field.is_null() {
+        return None;
+    }
+    if name.to_bytes().is_empty() {
+        let resource = if let Some(path) = vanilla {
+            path.to_owned()
+        } else {
+            workshop_asset_path(path)?
+        };
+        if !install_workshop_layout_textures() {
+            trace_line("workshop: PE layout texture hook unavailable");
+        }
+        let asset = workshop_repository_asset(&resource, texture_class)?;
+        let current = read_value::<Handle>(value_field, asset).filter(|value| !value.is_null())?;
+        let original = overlay
+            .iter()
+            .find(|texture| texture.repository_asset == asset && texture.replacement == current)
+            .map_or(current, |texture| texture.original);
+        let asset_root = root(asset);
+        if asset_root.is_null() {
+            return None;
+        }
+        let original_root = root(original);
+        if original_root.is_null() {
+            unroot(asset_root);
+            return None;
+        }
+        let replacement = (|| {
+            let (wrapper, wrapper_root) = if vanilla.is_some() {
+                workshop_vanilla_texture(&resource, ptr::null_mut(), original)?
+            } else {
+                let wrapper = weapon::texture_sheet(width, height, pixels);
+                if wrapper.is_null() {
+                    return None;
+                }
+                let wrapper_root = root(wrapper);
+                if wrapper_root.is_null() {
+                    return None;
+                }
+                (wrapper, wrapper_root)
+            };
+            let value = read_value::<Handle>(value_field, wrapper).filter(|value| !value.is_null());
+            if let Some(value) = value {
+                Some((value, wrapper_root))
+            } else {
+                unroot(wrapper_root);
+                None
+            }
+        })();
+        let Some((replacement, replacement_root)) = replacement else {
+            unroot(original_root);
+            unroot(asset_root);
+            return None;
+        };
+        return Some(WorkshopTexture {
+            array: None,
+            repository_asset: asset,
+            layout_path: Some(resource),
+            field: value_field,
+            original,
+            replacement,
+            value_field,
+            title: false,
+            native_title: false,
+            _roots: [original_root, replacement_root, asset_root],
+        });
+    }
+    weapon::terraria_asset_create?;
+    let texture_assets = get_type(c"Terraria.GameContent".as_ptr(), c"TextureAssets".as_ptr());
+    if texture_assets.is_null() {
+        return None;
+    }
+    let field = get_field(texture_assets, name.as_ptr());
+    if field.is_null() {
+        return None;
+    }
+    let array = match index {
+        Some(index) => {
+            let value =
+                read_value::<Handle>(field, ptr::null_mut()).filter(|value| !value.is_null())?;
+            if index >= super::patchlib_array_length?(value) {
+                return None;
+            }
+            Some((value, index))
+        }
+        None => None,
+    };
+    let Some(current) = workshop_texture_value(field, array).filter(|value| !value.is_null())
+    else {
+        trace_line(&format!(
+            "workshop: TextureAssets slot missing: {name:?}[{index:?}]"
+        ));
+        return None;
+    };
+    let original = overlay
+        .iter()
+        .find(|texture| {
+            texture.field == field && texture.array == array && texture.replacement == current
+        })
+        .map_or(current, |texture| texture.original);
+    let title = array.is_none();
+    if title {
+        let original_texture = read_value::<Handle>(value_field, original)?;
+        if workshop_texture_size(original_texture).is_none() {
+            trace_line(&format!(
+                "workshop: refusing title swap without a drawable baseline: {name:?}"
+            ));
+            return None;
+        }
+        if vanilla.is_none()
+            && (width <= 1 || height <= 1 || pixels.chunks_exact(4).all(|pixel| pixel[3] == 0))
+        {
+            trace_line(&format!("workshop: refusing blank title image: {name:?}"));
+            return None;
+        }
+    }
+    let original_root = root(original);
+    if original_root.is_null() {
+        return None;
+    }
+    let replacement = if let Some(path) = vanilla {
+        let asset_name = read_value::<Handle>(find_field(asset_class, "Name"), original)
+            .unwrap_or(ptr::null_mut());
+        let current_texture =
+            read_value::<Handle>(value_field, original).unwrap_or(ptr::null_mut());
+        workshop_vanilla_texture(path, asset_name, current_texture)
+    } else {
+        let asset = weapon::texture_sheet(width, height, pixels);
+        let asset_root = if asset.is_null() {
+            ptr::null_mut()
+        } else {
+            root(asset)
+        };
+        (!asset_root.is_null()).then_some((asset, asset_root))
+    };
+    let Some((replacement, replacement_root)) = replacement else {
+        unroot(original_root);
+        return None;
+    };
+    Some(WorkshopTexture {
+        array,
+        repository_asset: ptr::null_mut(),
+        layout_path: None,
+        field,
+        original,
+        replacement,
+        value_field,
+        title,
+        native_title: title && vanilla.is_some(),
+        _roots: [original_root, replacement_root, ptr::null_mut()],
+    })
+}
+
+unsafe fn workshop_texture_value(field: Handle, array: Option<(Handle, usize)>) -> Option<Handle> {
+    if let Some((array, index)) = array {
+        if read_value::<Handle>(field, ptr::null_mut()) != Some(array) {
+            return None;
+        }
+        let mut value: Handle = ptr::null_mut();
+        super::patchlib_array_at?(array, index, ptr::from_mut(&mut value).cast()).then_some(value)
+    } else {
+        read_value::<Handle>(field, ptr::null_mut())
+    }
+}
+
+fn workshop_texture_slot(key: &str) -> Option<(&'static CStr, Option<usize>)> {
+    let direct = match key {
+        "logo" => Some(c"Logo"),
+        "logo2" => Some(c"Logo2"),
+        "logo3" => Some(c"Logo3"),
+        "logo4" => Some(c"Logo4"),
+        _ => None,
+    };
+    if let Some(field) = direct {
+        return Some((field, None));
+    }
+    for (prefix, field) in [
+        ("npc_head_boss_", c"NpcHeadBoss"),
+        ("npc_head_", c"NpcHead"),
+        ("item_", c"Item"),
+        ("npc_", c"Npc"),
+        ("projectile_", c"Projectile"),
+        ("tiles_", c"Tile"),
+        ("background_", c"Background"),
+        ("buff_", c"Buff"),
+        ("extra_", c"Extra"),
+        ("glow_", c"GlowMask"),
+        ("wall_", c"Wall"),
+        ("gore_", c"Gore"),
+    ] {
+        if let Some(index) = key
+            .strip_prefix(prefix)
+            .and_then(|index| index.parse().ok())
+        {
+            return Some((field, Some(index)));
+        }
+    }
+    None
+}
+
+unsafe fn set_workshop_logo(logo: &WorkshopTexture, preview: bool) -> bool {
+    let Some(set) = super::patchlib_field_set_value else {
+        return false;
+    };
+    let (expected, mut target) = if preview {
+        (logo.original, logo.replacement)
+    } else {
+        (logo.replacement, logo.original)
+    };
+    if !logo.repository_asset.is_null() {
+        let current = read_value::<Handle>(logo.field, logo.repository_asset);
+        if current == Some(expected) {
+            set(
+                logo.field,
+                logo.repository_asset,
+                ptr::from_mut(&mut target).cast(),
+            );
+        }
+        return read_value::<Handle>(logo.field, logo.repository_asset) == Some(target);
+    }
+    let current = workshop_texture_value(logo.field, logo.array);
+    if current == Some(target) {
+        return true;
+    }
+    if current != Some(expected) {
+        return false;
+    }
+    let value = ptr::from_mut(&mut target).cast();
+    if let Some((array, index)) = logo.array {
+        let Some(set_array) = super::patchlib_array_set else {
+            return false;
+        };
+        if !set_array(array, index, value) {
+            return false;
+        }
+    } else {
+        set(logo.field, ptr::null_mut(), value);
+    }
+    workshop_texture_value(logo.field, logo.array) == Some(target)
+}
+
+/// Index texture entries by the path used by PE's content loader. Keep ZIP
+/// indexes so entries can be opened without extracting anything to disk.
+fn workshop_texture_index<R: std::io::Read + std::io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+) -> Result<std::collections::BTreeMap<String, usize>, &'static str> {
+    let mut textures = std::collections::BTreeMap::new();
+    for index in 0..zip.len() {
+        let entry = zip.by_index_raw(index).map_err(|_| "无法读取 ZIP 条目")?;
+        if !entry.is_file() || entry.enclosed_name().is_none() {
+            continue;
+        }
+        let path = entry.name().replace('\\', "/").to_ascii_lowercase();
+        let Some(name) = path
+            .strip_prefix("content/images/")
+            .and_then(|path| path.strip_suffix(".png"))
+        else {
+            continue;
+        };
+        if name.is_empty()
+            || name
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err("材质包的贴图路径无效");
+        }
+        if textures.insert(name.to_owned(), index).is_some() {
+            return Err("材质包中有重复的贴图路径");
+        }
+    }
+    Ok(textures)
+}
+
+type DecodedWorkshopTexture = (&'static CStr, Option<usize>, (i32, i32, Vec<u8>), String);
+
+struct WorkshopTextureEntry {
+    field: &'static CStr,
+    slot: Option<usize>,
+    path: String,
+    source: Option<(String, usize)>,
+}
+
+type WorkshopZip = zip::ZipArchive<std::fs::File>;
+
+fn open_workshop_pack(name: &str) -> Result<WorkshopZip, &'static str> {
+    let dir = workshop_extension_dir("texture").ok_or("无法读取材质包目录")?;
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
+        return Err("材质包文件名无效");
+    }
+    let file =
+        std::fs::File::open(dir.join("texture_packs").join(name)).map_err(|_| "无法打开材质包")?;
+    zip::ZipArchive::new(file).map_err(|_| "材质包 ZIP 无法读取")
+}
+
+fn index_workshop_pack(name: &str) -> Result<Vec<WorkshopTextureEntry>, &'static str> {
+    let mut zip = open_workshop_pack(name)?;
+    let textures = workshop_texture_index(&mut zip)?;
+    trace_line(&format!(
+        "workshop: indexed {} textures in {name}",
+        textures.len()
+    ));
+    if textures.is_empty() {
+        return Err("这个包的 Content/Images 目录没有 PNG 贴图");
+    }
+    textures
+        .into_iter()
+        .map(|(key, index)| {
+            let (field, slot) = workshop_texture_slot(&key).unwrap_or((c"", None));
+            let entry = zip.by_index_raw(index).map_err(|_| "无法打开贴图")?;
+            Ok(WorkshopTextureEntry {
+                field,
+                slot,
+                path: entry.name().to_owned(),
+                source: Some((name.to_owned(), index)),
+            })
+        })
+        .collect()
+}
+
+fn decode_workshop_entry(
+    entry: WorkshopTextureEntry,
+    archive: &mut Option<(String, WorkshopZip)>,
+) -> Result<DecodedWorkshopTexture, &'static str> {
+    let WorkshopTextureEntry {
+        field,
+        slot,
+        path,
+        source,
+    } = entry;
+    let image = if let Some((name, index)) = source {
+        if archive.as_ref().is_none_or(|(open, _)| *open != name) {
+            let zip = open_workshop_pack(&name)?;
+            *archive = Some((name, zip));
+        }
+        let zip = &mut archive.as_mut().ok_or("无法打开材质包")?.1;
+        let entry = zip.by_index(index).map_err(|_| "无法打开贴图")?;
+        if entry.name() != path || entry.size() > 8 * 1024 * 1024 {
+            trace_line(&format!("workshop: PNG entry changed or oversized: {path}"));
+            return Err("贴图文件过大或材质包已变化");
+        }
+        decode_workshop_png(entry).ok_or_else(|| {
+            trace_line(&format!(
+                "workshop: PNG decode or dimensions rejected: {path}"
+            ));
+            "贴图解码失败或单张尺寸超限，详情见日志"
+        })?
+    } else {
+        (0, 0, Vec::new())
+    };
+    Ok((field, slot, image, path))
+}
+
+unsafe fn restore_workshop_textures(menu: &mut Menu) -> Result<usize, &'static str> {
+    let unroot = super::patchlib_object_unroot.ok_or("游戏资源接口不可用")?;
+    let set = super::patchlib_field_set_value.ok_or("游戏资源接口不可用")?;
+    let mut logos = std::mem::take(&mut menu.workshop_logos);
+    let count = logos.len();
+    // Keep the visible title and all current replacements on failure.
+    if logos.iter().filter(|logo| logo.title).any(|logo| {
+        read_value::<Handle>(logo.value_field, logo.original)
+            .and_then(|value| workshop_texture_size(value))
+            .is_none()
+    }) {
+        trace_line("workshop: title restore blocked because the baseline is empty");
+        menu.workshop_logos = logos;
+        return Err("原版标题尚不可用，已保留当前标题");
+    }
+    logos.retain(|logo| {
+        if !logo.repository_asset.is_null() {
+            if !set_workshop_logo(logo, false) {
+                return true;
+            }
+            for root in logo._roots {
+                unroot(root);
+            }
+            return false;
+        }
+        // PE can retain the replacement Asset wrapper outside TextureAssets.
+        // Restore its payload before putting the original wrapper back in the slot.
+        let Some(mut value) = read_value::<Handle>(logo.value_field, logo.original) else {
+            return true;
+        };
+        set(
+            logo.value_field,
+            logo.replacement,
+            ptr::from_mut(&mut value).cast(),
+        );
+        if read_value::<Handle>(logo.value_field, logo.replacement) != Some(value) {
+            return true;
+        }
+        if workshop_texture_value(logo.field, logo.array) == Some(logo.replacement)
+            && !set_workshop_logo(logo, false)
+        {
+            return true;
+        }
+        for root in logo._roots.into_iter().filter(|root| !root.is_null()) {
+            unroot(root);
+        }
+        false
+    });
+    trace_line(&format!(
+        "workshop: restored {}/{} workshop asset payloads and slots",
+        count - logos.len(),
+        count
+    ));
+    publish_workshop_layout_textures(&logos);
+    if logos.is_empty() {
+        return Ok(count);
+    }
+    menu.workshop_logos = logos;
+    return Err("部分贴图恢复失败，可再次尝试");
 }
 
 extern "C" fn on_ingame_begin(_: Handle, object: *mut Handle, _: *const c_void, _: Handle) -> bool {
     // Runs every frame; only interesting while the options window is visible.
     // The first frame also kicks off the one-shot asset-repository scan.
-    unsafe { scan_assets_once() };
     let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
     // Round three correlates open -> close -> reopen, so keep every call until
     // the cap instead of sampling every 60th frame.
@@ -261,9 +1280,7 @@ static TXN_DRAW: AtomicUsize = AtomicUsize::new(0);
 static VANILLA_LAST: AtomicUsize = AtomicUsize::new(0);
 /// The layout pointer the game itself passes into `GUITransactionButton$$Draw`
 /// (captured by the pre hook, first argument slot).
-static VANILLA_REAL_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 /// The hook's instance parameter for the same call, kept for comparison.
-static VANILLA_REAL_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 /// `*(SettingsPauseMenu_Layout_TypeInfo + 184)` static-fields pointer, then the
 /// singleton instance the pause menu reads its button layouts from. The pause
 /// menu draws every button with a sub-object of this singleton (IDA:
@@ -272,9 +1289,11 @@ static VANILLA_REAL_INSTANCE: AtomicUsize = AtomicUsize::new(0);
 /// element crashed: it was a different, hollow object.
 static PAUSE_LAYOUT_INSTANCE_FIELD: AtomicUsize = AtomicUsize::new(0);
 static PAUSE_BACKING_FIELD: AtomicUsize = AtomicUsize::new(0);
+static PAUSE_BUTTON_SIZE_FIELD: AtomicUsize = AtomicUsize::new(0);
 static PAUSE_BACKING_SIZE_FIELD: AtomicUsize = AtomicUsize::new(0);
 static PAUSE_BACKING_LOCATION_FIELD: AtomicUsize = AtomicUsize::new(0);
 static PAUSE_BESTIARY_FIELD: AtomicUsize = AtomicUsize::new(0);
+static PAUSE_NATIVE_ENTRY: AtomicBool = AtomicBool::new(false);
 static PAUSE_ENTRY_Y: AtomicI32 = AtomicI32::new(i32::MIN);
 static PAUSE_HOME_FIELD: AtomicUsize = AtomicUsize::new(0);
 static NATIVE_ENTRY_TRIED: AtomicBool = AtomicBool::new(false);
@@ -302,7 +1321,21 @@ struct WorkshopLayout {
 struct Menu {
     workshop_layout: Option<WorkshopLayout>,
     workshop_mods: Option<Vec<String>>,
+    workshop_search_categories: Vec<usize>,
     workshop_page: usize,
+    workshop_category: usize,
+    workshop_logos: Vec<WorkshopTexture>,
+    workshop_press: Option<usize>,
+    workshop_pressed: bool,
+    workshop_notice: Option<&'static str>,
+    workshop_restart_pending: bool,
+    workshop_font_state: workshop_font::State,
+    workshop_reload: Option<WorkshopReload>,
+    workshop_reload_failed: bool,
+    workshop_runtime_packs: std::collections::BTreeSet<String>,
+    workshop_disabled_startup: std::collections::BTreeSet<String>,
+    workshop_texture_unsaved: std::collections::BTreeMap<String, bool>,
+    workshop_pack_drafts: [std::collections::BTreeMap<String, bool>; 6],
     batch: Handle,
     draw_rect: DrawRect,
     draw_text: DrawText,
@@ -503,7 +1536,20 @@ unsafe fn invoke_on(method: Handle, object: Handle, args: &mut [*mut c_void]) ->
 /// Opens the Android keyboard for the given row.
 #[inline(never)]
 unsafe fn open_ime(menu: &mut Menu, row: usize) {
-    trace_line(&format!("ime: opening row={row}"));
+    let Some(Screen::Detail(entry)) = menu.ui.screen else {
+        return;
+    };
+    let Some(row_ref) = menu.mods.get(entry).and_then(|m| m.rows.get(row)) else {
+        return;
+    };
+    let initial = CString::new(row_ref.shown()).unwrap_or_default();
+    open_keyboard(menu, Some(row), &initial);
+}
+
+unsafe fn open_keyboard(menu: &mut Menu, row: Option<usize>, initial: &CStr) {
+    if menu.ui.ime.is_some() {
+        return;
+    }
     let open = IME_OPEN.load(Ordering::Relaxed) as Handle;
     let Some(invoke) = weapon::patchlib_method_invoke_args else {
         return;
@@ -517,25 +1563,18 @@ unsafe fn open_ime(menu: &mut Menu, row: usize) {
     if open.is_null() {
         return;
     }
-    let Some(Screen::Detail(entry)) = menu.ui.screen else {
-        return;
-    };
-    let Some(row_ref) = menu.mods.get(entry).and_then(|m| m.rows.get(row)) else {
-        return;
-    };
-    let initial = CString::new(row_ref.shown()).unwrap_or_default();
     let text = create(initial.as_ptr());
     let empty = create(CString::new("").unwrap_or_default().as_ptr());
     if text.is_null() || empty.is_null() {
         return;
     }
     // TouchScreenKeyboardType.NumberPad == 4; six characters is the schema budget.
-    let mut kind = 4_i32;
+    let mut kind = if row.is_some() { 4_i32 } else { 0 };
     let mut autocorrect = false;
     let mut multiline = false;
     let mut secure = false;
     let mut alert = false;
-    let mut limit = 6_i32;
+    let mut limit = if row.is_some() { 6_i32 } else { 80 };
     let mut text_slot = text;
     let mut empty_slot = empty;
     let mut args = [
@@ -563,20 +1602,33 @@ unsafe fn open_ime(menu: &mut Menu, row: usize) {
         return;
     }
     let kept = root(keyboard);
-    let mut hidden = true;
-    let mut hide_args = [ptr::from_mut(&mut hidden).cast::<c_void>()];
-    let _ = invoke_on(
-        IME_HIDE_INPUT.load(Ordering::Relaxed) as Handle,
-        ptr::null_mut(),
-        &mut hide_args,
-    );
-    let mut on = true;
-    let mut active_args = [ptr::from_mut(&mut on).cast::<c_void>()];
-    let _ = invoke_on(
-        IME_ACTIVE.load(Ordering::Relaxed) as Handle,
-        keyboard,
-        &mut active_args,
-    );
+    if kept.is_null() {
+        return;
+    }
+    if row.is_some() {
+        let mut hidden = row.is_some();
+        let mut hide_args = [ptr::from_mut(&mut hidden).cast::<c_void>()];
+        let _ = invoke_on(
+            IME_HIDE_INPUT.load(Ordering::Relaxed) as Handle,
+            ptr::null_mut(),
+            &mut hide_args,
+        );
+        let mut on = true;
+        let mut active_args = [ptr::from_mut(&mut on).cast::<c_void>()];
+        let _ = invoke_on(
+            IME_ACTIVE.load(Ordering::Relaxed) as Handle,
+            keyboard,
+            &mut active_args,
+        );
+    } else {
+        let mut hidden = false;
+        let mut args = [ptr::from_mut(&mut hidden).cast()];
+        let _ = invoke_on(
+            IME_HIDE_INPUT.load(Ordering::Relaxed) as Handle,
+            ptr::null_mut(),
+            &mut args,
+        );
+    }
     menu.ui.ime = Some(Ime {
         row,
         keyboard,
@@ -584,7 +1636,7 @@ unsafe fn open_ime(menu: &mut Menu, row: usize) {
     });
     trace_line(&format!(
         "ime: opened keyboard={:#x} limit={}",
-        keyboard as usize, 6
+        keyboard as usize, limit
     ));
     emit("ime_open", 0);
 }
@@ -617,6 +1669,11 @@ unsafe fn poll_ime(menu: &mut Menu) {
     if status == 0 {
         return;
     }
+    if row.is_none() {
+        trace_line(&format!(
+            "workshop: search keyboard closed with status {status}"
+        ));
+    }
     if status != 2 {
         let text_method = IME_TEXT.load(Ordering::Relaxed) as Handle;
         if !text_method.is_null() {
@@ -631,11 +1688,15 @@ unsafe fn poll_ime(menu: &mut Menu) {
                 if let Some(c_str) = super::town_mood::patchlib_string_cstr {
                     let raw = c_str(value);
                     if !raw.is_null() {
-                        let parsed = std::ffi::CStr::from_ptr(raw)
-                            .to_string_lossy()
-                            .trim()
-                            .parse::<i64>();
-                        if let Ok(number) = parsed {
+                        let text = CStr::from_ptr(raw).to_string_lossy().into_owned();
+                        extern "C" {
+                            fn free(value: Handle);
+                        }
+                        free(raw.cast());
+                        if row.is_none() && matches!(status, 1 | 3) && !text.trim().is_empty() {
+                            show_workshop_search(menu, text.trim());
+                        }
+                        if let (Some(row), Ok(number)) = (row, text.trim().parse::<i64>()) {
                             if let Some(Screen::Detail(entry)) = menu.ui.screen {
                                 if let Some(module) = menu.mods.get_mut(entry) {
                                     if let Some(target) = module.rows.get_mut(row) {
@@ -656,7 +1717,11 @@ unsafe fn poll_ime(menu: &mut Menu) {
         keyboard,
         &mut destroy_args,
     );
-    menu.ui.ime = None;
+    if let Some(ime) = menu.ui.ime.take() {
+        if let Some(unroot) = super::patchlib_object_unroot {
+            unroot(ime._root);
+        }
+    }
     emit("ime_closed", 0);
 }
 
@@ -1098,7 +2163,7 @@ enum Hit {
 /// One open system keyboard. `root` keeps the managed `TouchScreenKeyboard`
 /// alive across frames; dropping it lets the GC collect the object under us.
 struct Ime {
-    row: usize,
+    row: Option<usize>,
     keyboard: Handle,
     _root: Handle,
 }
@@ -1503,6 +2568,10 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
                 find_field(layout_ty, "Location") as usize,
                 Ordering::Relaxed,
             );
+            PAUSE_BUTTON_SIZE_FIELD.store(
+                find_field(layout_ty, "overloadedSize") as usize,
+                Ordering::Relaxed,
+            );
             SCALE_FIELD.store(find_field(layout_ty, "Scale") as usize, Ordering::Relaxed);
             let txn_ty = class(c"GUITransactionButton");
             if !txn_ty.is_null() {
@@ -1524,14 +2593,6 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
                 let method = named(txn_ty, c"Draw".as_ptr(), 9, names.as_ptr());
                 if !method.is_null() {
                     TXN_DRAW.store(pointer(method) as usize, Ordering::Relaxed);
-                    // Evidence hook: watch the vanilla calls so the next build
-                    // borrows the layout object the game actually uses.
-                    let install = weapon::patchlib_install_prepost_hook;
-                    let hooked = match install {
-                        Some(install) => install(method, Some(on_txn_draw_pre), None) >= 0,
-                        None => false,
-                    };
-                    trace(&format!("menu: capture hook installed={hooked}"));
                 }
             }
             let root_type = class(c"SettingsPauseMenu_Layout");
@@ -1713,7 +2774,21 @@ unsafe fn install_menu(logs_dir: *const c_char) -> Option<Menu> {
     let mut menu = Menu {
         workshop_layout,
         workshop_mods: None,
+        workshop_search_categories: Vec::new(),
         workshop_page: 0,
+        workshop_category: 0,
+        workshop_logos: Vec::new(),
+        workshop_press: None,
+        workshop_pressed: false,
+        workshop_notice: None,
+        workshop_restart_pending: false,
+        workshop_font_state: Default::default(),
+        workshop_reload: None,
+        workshop_reload_failed: false,
+        workshop_runtime_packs: Default::default(),
+        workshop_disabled_startup: Default::default(),
+        workshop_texture_unsaved: Default::default(),
+        workshop_pack_drafts: Default::default(),
         batch: batch_field,
         draw_rect,
         draw_text,
@@ -1842,6 +2917,8 @@ fn reset_menu(reason: &str) {
     };
     ROW_TEX.store(0, Ordering::Relaxed);
     ROW_TEX_SIZE.store(0, Ordering::Relaxed);
+    PAUSE_NATIVE_ENTRY.store(false, Ordering::Relaxed);
+    PAUSE_ENTRY_Y.store(i32::MIN, Ordering::Relaxed);
     PANEL_OPEN.store(false, Ordering::Relaxed);
     CLICK_DOWN.store(false, Ordering::Relaxed);
     BACK_PRESSED.store(false, Ordering::Relaxed);
@@ -1895,17 +2972,6 @@ fn settings_entry(width: i32, height: i32) -> Rect {
     }
 }
 
-fn entry_touch(width: i32, height: i32) -> Rect {
-    let rect = settings_entry(width, height);
-    let pad = (rect.h / 4).max(8);
-    Rect {
-        x: rect.x - pad,
-        y: rect.y - pad,
-        w: rect.w + pad * 2,
-        h: rect.h + pad * 2,
-    }
-}
-
 /// One frame: borrow a button layout sub-object from the
 /// `SettingsPauseMenu_Layout` static singleton (the objects the pause menu
 /// itself passes to `GUITransactionButton$$Draw_23892928`), aim it at our entry
@@ -1955,6 +3021,37 @@ unsafe fn try_native_entry(menu: &mut Menu) -> bool {
     let Some(setter) = super::patchlib_field_set_value else {
         return false;
     };
+    let size_field = PAUSE_BUTTON_SIZE_FIELD.load(Ordering::Relaxed) as Handle;
+    let mut original_size = if size_field.is_null() {
+        None
+    } else {
+        read_value::<[f32; 2]>(size_field, child48)
+    };
+    if let Some(size) = original_size.filter(|size| size[0].is_finite() && size[0] > 0.0) {
+        let backing_field = PAUSE_BACKING_FIELD.load(Ordering::Relaxed) as Handle;
+        let backing_size = PAUSE_BACKING_SIZE_FIELD.load(Ordering::Relaxed) as Handle;
+        if !backing_field.is_null() && !backing_size.is_null() {
+            if let Some(panel_size) = read_value::<Handle>(backing_field, root)
+                .filter(|panel| !panel.is_null())
+                .and_then(|panel| read_value::<[f32; 2]>(backing_size, panel))
+            {
+                let width = panel_size[0] - 20.0;
+                if width.is_finite() && width > size[0] {
+                    target[0] -= (width - size[0]) * 0.5;
+                    let mut expanded = [width, size[1]];
+                    setter(size_field, child48, ptr::from_mut(&mut expanded).cast());
+                } else {
+                    original_size = None;
+                }
+            } else {
+                original_size = None;
+            }
+        } else {
+            original_size = None;
+        }
+    } else {
+        original_size = None;
+    }
     setter(field, child48, ptr::from_mut(&mut target).cast());
     let mut scale = 1.0f32;
     let rc = draw(
@@ -1970,6 +3067,9 @@ unsafe fn try_native_entry(menu: &mut Menu) -> bool {
         ptr::null_mut(),
     );
     setter(field, child48, ptr::from_mut(&mut location).cast());
+    if let Some(mut size) = original_size {
+        setter(size_field, child48, ptr::from_mut(&mut size).cast());
+    }
     // GUITransactionButton.InputState.Clicked is zero; idle is three.
     const CLICKED: i32 = 0;
     if rc == CLICKED {
@@ -2287,9 +3387,18 @@ unsafe fn capture_touch(menu: &mut Menu, width: i32, height: i32) {
     let open = PANEL_OPEN.load(Ordering::Relaxed);
     let edge = pressed && !menu.ui.press_prev;
     let release = !pressed && menu.ui.press_prev;
-    let touch = entry_touch(width, height);
+    let touch = settings_entry(width, height);
     let mut swallow = false;
 
+    if !open
+        && (PAUSE_NATIVE_ENTRY.load(Ordering::Relaxed)
+            || (PAUSE_ENTRY_Y.load(Ordering::Relaxed) != i32::MIN
+                && TXN_DRAW.load(Ordering::Relaxed) != 0))
+    {
+        ENTRY_ARMED.store(false, Ordering::Relaxed);
+        menu.ui.press_prev = pressed;
+        return;
+    }
     if !open {
         if edge {
             // No allocation here: formatting or allocating inside the draw prefix
@@ -2614,7 +3723,9 @@ unsafe fn draw_menu() {
     }
 
     if !open {
-        if try_native_entry(menu) {
+        let native = try_native_entry(menu);
+        PAUSE_NATIVE_ENTRY.store(native, Ordering::Relaxed);
+        if native {
             return;
         }
         let row_tex = ensure_row_tex(menu.create_tex, entry.w, entry.h);
@@ -3233,6 +4344,1704 @@ extern "C" fn on_main_menu_post(_: Handle, _: *mut Handle, _: Handle, _: *const 
             }
         }
         draw_workshop(menu, rows.is_some());
+        if rows.is_some() {
+            static MAIN_MENU_READY: OnceLock<()> = OnceLock::new();
+            MAIN_MENU_READY.get_or_init(|| {
+                #[cfg(target_os = "android")]
+                finish_restart_splash();
+                let logs = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+                let message = format!("workshop: main menu ready pid={}", std::process::id());
+                crate::write_log(logs, 1, message.as_ptr(), message.len());
+                #[cfg(target_os = "android")]
+                if workshop_mod_directory().is_some_and(|dir| dir.join("restart-probe").is_file()) {
+                    let probe = android_workshop_restart(false);
+                    let message = format!("workshop: Android restart activity={probe:?}");
+                    crate::write_log(logs, 1, message.as_ptr(), message.len());
+                    let frames = RESTART_SPLASH_FRAMES.load(Ordering::Relaxed);
+                    let message = format!("workshop: startup splash frames before main menu={frames}");
+                    crate::write_log(logs, 1, message.as_ptr(), message.len());
+                }
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+static RESTART_SPLASH_FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "android")]
+static SHOW_RESTART_SPLASH: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+const RESTART_SPLASH_MARKER: &str = "workshop-restart-loading";
+
+#[cfg(target_os = "android")]
+struct RestartSplash {
+    batch: Handle,
+    width: Slot,
+    height: Slot,
+    begin: Handle,
+    end: Handle,
+    draw: DrawRect,
+    background: Handle,
+    accent: Handle,
+    roots: [Handle; 2],
+}
+
+#[cfg(target_os = "android")]
+thread_local! {
+    static RESTART_SPLASH: std::cell::OnceCell<Option<RestartSplash>> = const { std::cell::OnceCell::new() };
+}
+
+#[cfg(target_os = "android")]
+unsafe fn bind_restart_splash() -> Option<RestartSplash> {
+    let get_type = weapon::patchlib_type_get_type?;
+    let method = weapon::patchlib_type_get_method_by_param_count?;
+    let named = patchlib_type_get_method_by_param_names?;
+    let pointer = patchlib_method_get_pointer?;
+    let get_field = weapon::patchlib_type_get_field?;
+    let create = weapon::terraria_texture2d_create?;
+    let root = patchlib_object_root?;
+    let unroot = super::patchlib_object_unroot?;
+    let main = get_type(c"Terraria".as_ptr(), c"Main".as_ptr());
+    let batch_ty = get_type(
+        c"Microsoft.Xna.Framework.Graphics".as_ptr(),
+        c"SpriteBatch".as_ptr(),
+    );
+    if main.is_null() || batch_ty.is_null() {
+        return None;
+    }
+    let batch = get_field(main, c"spriteBatch".as_ptr());
+    let width = read_slot(main, "screenWidth", &|_| {})?;
+    let height = read_slot(main, "screenHeight", &|_| {})?;
+    let begin = method(batch_ty, c"Begin".as_ptr(), 2);
+    let end = method(batch_ty, c"End".as_ptr(), 0);
+    let args = [
+        c"texture".as_ptr(),
+        c"destinationRectangle".as_ptr(),
+        c"color".as_ptr(),
+    ];
+    let draw = named(batch_ty, c"Draw".as_ptr(), 3, args.as_ptr());
+    if [batch, begin, end, draw]
+        .iter()
+        .any(|handle| handle.is_null())
+        || read_value::<Handle>(batch, ptr::null_mut())?.is_null()
+    {
+        return None;
+    }
+    let draw = pointer(draw);
+    if draw.is_null() {
+        return None;
+    }
+    let mut background = [13, 19, 36, 255];
+    let mut accent = [112, 175, 221, 255];
+    let background = create(1, 1, 4, background.as_mut_ptr(), background.len());
+    let accent = create(1, 1, 4, accent.as_mut_ptr(), accent.len());
+    let roots = [background, accent].map(|texture| {
+        if texture.is_null() {
+            ptr::null_mut()
+        } else {
+            root(texture)
+        }
+    });
+    if roots.iter().any(|handle| handle.is_null()) {
+        for keep in roots.into_iter().filter(|handle| !handle.is_null()) {
+            unroot(keep);
+        }
+        return None;
+    }
+    Some(RestartSplash {
+        batch,
+        width,
+        height,
+        begin,
+        end,
+        draw: std::mem::transmute::<Handle, DrawRect>(draw),
+        background,
+        accent,
+        roots,
+    })
+}
+
+#[cfg(target_os = "android")]
+unsafe fn finish_restart_splash() {
+    if !SHOW_RESTART_SPLASH.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    RESTART_SPLASH.with(|state| {
+        if let (Some(Some(splash)), Some(unroot)) = (state.get(), super::patchlib_object_unroot) {
+            for keep in splash.roots {
+                unroot(keep);
+            }
+        }
+    });
+    if let Some(dir) = workshop_mod_directory() {
+        if let Err(error) = std::fs::remove_file(dir.join(RESTART_SPLASH_MARKER)) {
+            trace_line(&format!(
+                "workshop: restart loading marker removal failed: {error}"
+            ));
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+extern "C" fn on_restart_splash_draw(_: Handle, _: *mut Handle, _: Handle, _: *const c_void) {
+    let frame = RESTART_SPLASH_FRAMES.fetch_add(1, Ordering::Relaxed);
+    if !SHOW_RESTART_SPLASH.load(Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        RESTART_SPLASH.with(|state| {
+            let Some(splash) = state.get_or_init(|| {
+                let bindings = bind_restart_splash();
+                trace_line(if bindings.is_some() {
+                    "workshop: restart loading screen ready"
+                } else {
+                    "workshop: restart loading screen unavailable"
+                });
+                bindings
+            }) else {
+                return;
+            };
+            let Some(batch) = read_value::<Handle>(splash.batch, ptr::null_mut())
+                .filter(|batch| !batch.is_null())
+            else {
+                return;
+            };
+            let w = read_slot_i32(splash.width).unwrap_or(0);
+            let h = read_slot_i32(splash.height).unwrap_or(0);
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            let mut sort = 0_i32;
+            let mut deferred = true;
+            if !invoke_on(
+                splash.begin,
+                batch,
+                &mut [
+                    ptr::from_mut(&mut sort).cast(),
+                    ptr::from_mut(&mut deferred).cast(),
+                ],
+            ) {
+                return;
+            }
+            (splash.draw)(batch, splash.background, Rect { x: 0, y: 0, w, h }, WHITE);
+            let travel = w / 5;
+            let offset = (frame % 120) as i32;
+            let offset = offset.min(120 - offset) * travel / 60;
+            (splash.draw)(
+                batch,
+                splash.accent,
+                Rect {
+                    x: (w - travel - w / 16) / 2 + offset,
+                    y: h / 2,
+                    w: w / 16,
+                    h: (h / 144).max(2),
+                },
+                WHITE,
+            );
+            invoke_on(splash.end, batch, &mut []);
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe fn android_workshop_restart(launch: bool) -> Result<(), &'static str> {
+    let find_type = weapon::patchlib_type_get_type.ok_or("type lookup")?;
+    let find_method = weapon::patchlib_type_get_method_by_param_count.ok_or("method lookup")?;
+    let invoke = weapon::patchlib_method_invoke_args.ok_or("managed invocation")?;
+    let string = patchlib_string_create.ok_or("managed string")?;
+    let ty = find_type(c"UnityEngine".as_ptr(), c"AndroidJNI".as_ptr());
+    if ty.is_null() {
+        return Err("Unity AndroidJNI");
+    }
+    let method = |name: &CStr, arity| find_method(ty, name.as_ptr(), arity);
+    let find_class = method(c"FindClass", 1);
+    let get_field = method(c"GetStaticFieldID", 3);
+    let get_object = method(c"GetStaticObjectField", 2);
+    let push_frame = method(c"PushLocalFrame", 1);
+    let pop_frame = method(c"PopLocalFrame", 1);
+    let clear_exception = method(c"ExceptionClear", 0);
+    if [
+        find_class,
+        get_field,
+        get_object,
+        push_frame,
+        pop_frame,
+        clear_exception,
+    ]
+    .iter()
+    .any(|handle| handle.is_null())
+    {
+        return Err("AndroidJNI method lookup");
+    }
+    let call = |method, result, args: &mut [Handle]| {
+        invoke(method, ptr::null_mut(), result, args.as_mut_ptr())
+    };
+    let mut capacity = 32_i32;
+    let mut status = -1_i32;
+    if !call(
+        push_frame,
+        ptr::from_mut(&mut status).cast(),
+        &mut [ptr::from_mut(&mut capacity).cast()],
+    ) || status != 0
+    {
+        return Err("JNI local frame");
+    }
+    let result = (|| {
+        let mut class_name = string(c"com/unity3d/player/UnityPlayer".as_ptr());
+        let mut class: Handle = ptr::null_mut();
+        if !call(
+            find_class,
+            ptr::from_mut(&mut class).cast(),
+            &mut [ptr::from_mut(&mut class_name).cast()],
+        ) || class.is_null()
+        {
+            return Err("UnityPlayer Java class");
+        }
+        let mut name = string(c"currentActivity".as_ptr());
+        let mut signature = string(c"Landroid/app/Activity;".as_ptr());
+        let mut field: Handle = ptr::null_mut();
+        if !call(
+            get_field,
+            ptr::from_mut(&mut field).cast(),
+            &mut [
+                ptr::from_mut(&mut class).cast(),
+                ptr::from_mut(&mut name).cast(),
+                ptr::from_mut(&mut signature).cast(),
+            ],
+        ) || field.is_null()
+        {
+            return Err("UnityPlayer.currentActivity field");
+        }
+        let mut activity: Handle = ptr::null_mut();
+        if !call(
+            get_object,
+            ptr::from_mut(&mut activity).cast(),
+            &mut [
+                ptr::from_mut(&mut class).cast(),
+                ptr::from_mut(&mut field).cast(),
+            ],
+        ) || activity.is_null()
+        {
+            return Err("UnityPlayer.currentActivity value");
+        }
+        if launch {
+            request_android_foreground_restart(ty, activity)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        invoke(
+            clear_exception,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+    }
+    let mut null: Handle = ptr::null_mut();
+    let mut unused: Handle = ptr::null_mut();
+    call(
+        pop_frame,
+        ptr::from_mut(&mut unused).cast(),
+        &mut [ptr::from_mut(&mut null).cast()],
+    );
+    result
+}
+
+#[cfg(target_os = "android")]
+struct RestartJni {
+    ty: Handle,
+    value_type: Handle,
+}
+
+#[cfg(target_os = "android")]
+impl RestartJni {
+    unsafe fn call<T: Default>(
+        &self,
+        name: &'static CStr,
+        args: &mut [Handle],
+    ) -> Result<T, &'static str> {
+        let find = weapon::patchlib_type_get_method_by_param_count.ok_or("JNI method lookup")?;
+        let invoke = weapon::patchlib_method_invoke_args.ok_or("JNI invocation")?;
+        let method = find(self.ty, name.as_ptr(), args.len() as c_int);
+        let error = name.to_str().unwrap_or("JNI invocation");
+        let mut result = T::default();
+        let argv = if args.is_empty() {
+            ptr::null_mut()
+        } else {
+            args.as_mut_ptr()
+        };
+        if method.is_null()
+            || !invoke(
+                method,
+                ptr::null_mut(),
+                ptr::from_mut(&mut result).cast(),
+                argv,
+            )
+        {
+            return Err(error);
+        }
+        // Some Unity bindings defer Java exceptions until ExceptionOccurred.
+        if name != c"ExceptionOccurred"
+            && !self
+                .call::<Handle>(c"ExceptionOccurred", &mut [])?
+                .is_null()
+        {
+            return Err(error);
+        }
+        Ok(result)
+    }
+
+    unsafe fn string(value: &CStr) -> Result<Handle, &'static str> {
+        let create = patchlib_string_create.ok_or("managed string allocation")?;
+        Self::require(create(value.as_ptr()), "managed string allocation")
+    }
+
+    fn require(handle: Handle, error: &'static str) -> Result<Handle, &'static str> {
+        if handle.is_null() {
+            Err(error)
+        } else {
+            Ok(handle)
+        }
+    }
+
+    unsafe fn class(&self, name: &CStr) -> Result<Handle, &'static str> {
+        let mut name = Self::string(name)?;
+        Self::require(
+            self.call(c"FindClass", &mut [ptr::from_mut(&mut name).cast()])?,
+            "Java class",
+        )
+    }
+
+    unsafe fn method(
+        &self,
+        class: Handle,
+        static_method: bool,
+        name: &CStr,
+        signature: &CStr,
+    ) -> Result<Handle, &'static str> {
+        let mut class = class;
+        let mut name = Self::string(name)?;
+        let mut signature = Self::string(signature)?;
+        let lookup = if static_method {
+            c"GetStaticMethodID"
+        } else {
+            c"GetMethodID"
+        };
+        Self::require(
+            self.call(
+                lookup,
+                &mut [
+                    ptr::from_mut(&mut class).cast(),
+                    ptr::from_mut(&mut name).cast(),
+                    ptr::from_mut(&mut signature).cast(),
+                ],
+            )?,
+            "Java method",
+        )
+    }
+
+    unsafe fn args(&self, values: &[u64]) -> Result<Handle, &'static str> {
+        let create = super::patchlib_array_create.ok_or("JNI argument array allocation")?;
+        let set = super::patchlib_array_set.ok_or("JNI argument array access")?;
+        let array = Self::require(
+            create(values.len().max(1), self.value_type),
+            "JNI argument array allocation",
+        )?;
+        for (index, value) in values.iter().enumerate() {
+            let mut value = *value;
+            if !set(array, index, ptr::from_mut(&mut value).cast()) {
+                return Err("JNI argument array write");
+            }
+        }
+        Ok(array)
+    }
+
+    unsafe fn java<T: Default>(
+        &self,
+        binding: &'static CStr,
+        mut receiver: Handle,
+        mut method: Handle,
+        values: &[u64],
+    ) -> Result<T, &'static str> {
+        let mut args = self.args(values).inspect_err(|error| {
+            trace_line(&format!(
+                "workshop: Android restart {binding:?} args={}: {error}",
+                values.len()
+            ));
+        })?;
+        self.call(
+            binding,
+            &mut [
+                ptr::from_mut(&mut receiver).cast(),
+                ptr::from_mut(&mut method).cast(),
+                ptr::from_mut(&mut args).cast(),
+            ],
+        )
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe fn request_android_foreground_restart(
+    jni_type: Handle,
+    mut activity: Handle,
+) -> Result<(), &'static str> {
+    let get_type = weapon::patchlib_type_get_type.ok_or("type lookup")?;
+    let value_type = RestartJni::require(
+        get_type(c"UnityEngine".as_ptr(), c"jvalue".as_ptr()),
+        "Unity jvalue",
+    )?;
+    let jni = RestartJni {
+        ty: jni_type,
+        value_type,
+    };
+    let activity_type = RestartJni::require(
+        jni.call(
+            c"GetObjectClass",
+            &mut [ptr::from_mut(&mut activity).cast()],
+        )?,
+        "Activity class",
+    )?;
+    let focused = jni.method(activity_type, false, c"hasWindowFocus", c"()Z")?;
+    if !jni.java::<bool>(c"CallBooleanMethod", activity, focused, &[])? {
+        return Err("game window is not focused");
+    }
+    // The helper runs inside the existing game app. Loading it from memory
+    // avoids adding an APK, an Android component, or a filesystem code cache.
+    let dex = CString::new(include_str!(
+        "../android/restart/WorkshopRestart.dex.base64"
+    ))
+    .map_err(|_| "restart helper encoding")?;
+    let mut payload = RestartJni::string(&dex)?;
+    let payload: Handle = jni.call(c"NewStringUTF", &mut [ptr::from_mut(&mut payload).cast()])?;
+    let base64 = jni.class(c"android/util/Base64")?;
+    let decode = jni.method(base64, true, c"decode", c"(Ljava/lang/String;I)[B")?;
+    let bytes: Handle = jni.java(
+        c"CallStaticObjectMethod",
+        base64,
+        decode,
+        &[payload as u64, 0],
+    )?;
+    let buffer_type = jni.class(c"java/nio/ByteBuffer")?;
+    let wrap = jni.method(buffer_type, true, c"wrap", c"([B)Ljava/nio/ByteBuffer;")?;
+    let buffer: Handle = jni.java(
+        c"CallStaticObjectMethod",
+        buffer_type,
+        wrap,
+        &[bytes as u64],
+    )?;
+
+    let get_loader = jni.method(
+        activity_type,
+        false,
+        c"getClassLoader",
+        c"()Ljava/lang/ClassLoader;",
+    )?;
+    let parent: Handle = jni.java(c"CallObjectMethod", activity, get_loader, &[])?;
+    let loader_type = jni.class(c"dalvik/system/InMemoryDexClassLoader")?;
+    let ctor = jni.method(
+        loader_type,
+        false,
+        c"<init>",
+        c"(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+    )?;
+    let loader = RestartJni::require(
+        jni.java(
+            c"NewObject",
+            loader_type,
+            ctor,
+            &[buffer as u64, parent as u64],
+        )?,
+        "restart helper class loader",
+    )?;
+    let load = jni.method(
+        loader_type,
+        false,
+        c"loadClass",
+        c"(Ljava/lang/String;)Ljava/lang/Class;",
+    )?;
+    let mut name = RestartJni::string(c"org.rustloader.android.WorkshopRestart")?;
+    let name: Handle = jni.call(c"NewStringUTF", &mut [ptr::from_mut(&mut name).cast()])?;
+    let helper = RestartJni::require(
+        jni.java(c"CallObjectMethod", loader, load, &[name as u64])?,
+        "restart helper class",
+    )?;
+    let request = jni.method(helper, true, c"request", c"(Landroid/app/Activity;)V")?;
+    trace_line("workshop: handing off foreground restart to Android");
+    jni.java(c"CallStaticVoidMethod", helper, request, &[activity as u64])
+}
+
+fn workshop_mod_directory() -> Option<std::path::PathBuf> {
+    let logs = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+    if logs.is_null() {
+        return None;
+    }
+    let path = unsafe { CStr::from_ptr(logs) }.to_str().ok()?;
+    let root = Path::new(path)
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "mods"))?;
+    Some(root.join(crate::LOADER_ID))
+}
+
+fn workshop_mod_entries(restart_pending: bool) -> Vec<String> {
+    let mut entries = std::collections::BTreeMap::new();
+    let dir = workshop_mod_directory();
+    let configured = dir
+        .as_ref()
+        .and_then(|dir| std::fs::read_to_string(dir.join("enables.txt")).ok());
+    let mut catalog_read = false;
+    if let Some(files) = dir
+        .as_ref()
+        .and_then(|dir| std::fs::read_dir(dir.join("mod")).ok())
+    {
+        catalog_read = true;
+        for file in files.filter_map(Result::ok) {
+            if !file.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            if let Ok(id) = file.file_name().into_string() {
+                if crate::dev_id_allowed(&id) {
+                    entries.insert(id, 0);
+                }
+            }
+        }
+    }
+    if let Ok(mods) = crate::workshop_mod_snapshot() {
+        for (id, state) in mods {
+            entries.insert(id.to_string_lossy().into_owned(), state);
+        }
+    }
+    let mut rows: Vec<_> = entries
+        .into_iter()
+        .map(|(id, flags)| {
+            let loaded = flags & crate::WORKSHOP_LOADED != 0;
+            let hot = dir
+                .as_ref()
+                .is_some_and(|dir| crate::workshop_mod_can_toggle(dir, &id));
+            let startup = configured.as_ref().and_then(|list| {
+                dir.as_ref()
+                    .and_then(|dir| crate::workshop_mod_config(dir, &id))
+                    .map(|_| list.lines().any(|line| line.trim() == id))
+            });
+            let state = if flags & crate::WORKSHOP_CLEANUP_PENDING != 0 {
+                "清理未完成"
+            } else if let Some(enabled) =
+                startup.filter(|enabled| !hot || (restart_pending && loaded != *enabled))
+            {
+                match (enabled, loaded) {
+                    (true, false) => "重启后启用",
+                    (false, true) => "重启后停用",
+                    (true, true) => "已启用 · 重启生效",
+                    (false, false) => "未启用 · 重启生效",
+                }
+            } else {
+                match (hot, loaded) {
+                    (true, true) => "已加载",
+                    (true, false) => "未加载",
+                    (false, true) => "已加载 · 仅查看",
+                    (false, false) => "未加载 · 仅查看",
+                }
+            };
+            format!("{state}  {id}")
+        })
+        .collect();
+    if !catalog_read {
+        rows.insert(0, "无法读取已安装模组目录".to_owned());
+    } else if rows.is_empty() {
+        rows.push("未安装 Rust 模组".to_owned());
+    }
+    rows
+}
+
+fn workshop_extension_dir(extension: &str) -> Option<std::path::PathBuf> {
+    let logs = LOGS_DIR.load(Ordering::Relaxed) as *const c_char;
+    if logs.is_null() {
+        return None;
+    }
+    let path = unsafe { CStr::from_ptr(logs) }.to_str().ok()?;
+    let files = std::path::Path::new(path)
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "mods"))?
+        .parent()?;
+    Some(files.join(format!(
+        "module/private/eternal.future.{extension}packextension"
+    )))
+}
+
+static WORKSHOP_STARTUP_TEXTURES: OnceLock<Option<std::collections::BTreeSet<String>>> =
+    OnceLock::new();
+
+fn read_workshop_startup_textures() -> Option<std::collections::BTreeSet<String>> {
+    let config = std::fs::read(workshop_extension_dir("texture")?.join("config.json")).ok()?;
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&config).ok()?;
+    let mut enabled = std::collections::BTreeSet::new();
+    for row in rows {
+        let name = row["file"].as_str()?;
+        if row["enable"].as_bool()? {
+            enabled.insert(name.to_owned());
+        }
+    }
+    Some(enabled)
+}
+
+fn persist_workshop_packs(
+    extension: &str,
+    changes: &std::collections::BTreeMap<String, bool>,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let invalid = || {
+        Error::new(
+            ErrorKind::InvalidData,
+            "unregistered or duplicate TEF texture pack",
+        )
+    };
+    let dir = workshop_extension_dir(extension).ok_or_else(invalid)?;
+    let config = dir.join("config.json");
+    let original = std::fs::read(&config)?;
+    let mut rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&original).map_err(Error::other)?;
+    for (name, enabled) in changes {
+        let mut matching = rows
+            .iter_mut()
+            .filter(|row| row["file"].as_str() == Some(name));
+        let row = matching.next().ok_or_else(invalid)?;
+        if matching.next().is_some() || row["enable"].as_bool().is_none() {
+            return Err(invalid());
+        }
+        row["enable"] = (*enabled).into();
+    }
+    let encoded = serde_json::to_vec_pretty(&rows).map_err(Error::other)?;
+    replace_workshop_config(&config, &original, &encoded)
+}
+
+fn persist_workshop_mod(dir: &Path, id: &str, enabled: bool) -> std::io::Result<()> {
+    persist_workshop_mods(dir, [(id, enabled)])
+}
+
+fn persist_workshop_mods<'a>(
+    dir: &Path,
+    changes: impl IntoIterator<Item = (&'a str, bool)>,
+) -> std::io::Result<()> {
+    let config = dir.join("enables.txt");
+    let original = std::fs::read(&config)?;
+    let source = std::str::from_utf8(&original).map_err(std::io::Error::other)?;
+    let mut lines: Vec<_> = source.lines().collect();
+    let mut changed = false;
+    for (id, enabled) in changes {
+        let had_id = lines.iter().any(|line| line.trim() == id);
+        match (had_id, enabled) {
+            (false, true) => lines.push(id),
+            (true, false) => lines.retain(|line| line.trim() != id),
+            _ => continue,
+        }
+        changed = true;
+    }
+    if !changed {
+        return Ok(());
+    }
+    let mut encoded = lines.join("\n");
+    if !lines.is_empty() {
+        encoded.push('\n');
+    }
+    replace_workshop_config(&config, &original, encoded.as_bytes())
+}
+
+fn replace_workshop_config(config: &Path, original: &[u8], encoded: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let tmp = config.with_extension(format!("rustloader-{}.tmp", std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let result = (|| {
+        file.write_all(encoded)?;
+        file.sync_all()?;
+        drop(file);
+        if std::fs::read(config)? != original {
+            return Err(Error::new(
+                ErrorKind::WouldBlock,
+                "TEF configuration changed",
+            ));
+        }
+        std::fs::rename(&tmp, config)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn workshop_mod_persistence_preserves_order_and_other_ids() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("rustloader-workshop-test-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let config = dir.join("enables.txt");
+    let result = (|| {
+        std::fs::write(&config, b"last.id\r\nfirst.id\r\n")?;
+        persist_workshop_mod(&dir, "new.mod", true)?;
+        persist_workshop_mod(&dir, "new.mod", true)?;
+        assert_eq!(std::fs::read(&config)?, b"last.id\nfirst.id\nnew.mod\n");
+        persist_workshop_mods(&dir, [("first.id", false), ("cold.mod", true)])?;
+        assert_eq!(std::fs::read(&config)?, b"last.id\nnew.mod\ncold.mod\n");
+        Ok(())
+    })();
+    std::fs::remove_file(config)?;
+    std::fs::remove_dir(dir)?;
+    result
+}
+
+fn workshop_pack_location(category: usize) -> Option<(&'static str, &'static str)> {
+    Some(match category {
+        2 => ("texture", "texture_packs"),
+        3 => ("audio", "audio_packs"),
+        4 => ("language", "language_packs"),
+        5 => ("font", "font_packs"),
+        _ => return None,
+    })
+}
+
+fn workshop_pack_entries(category: usize) -> Vec<String> {
+    let Some((extension, folder)) = workshop_pack_location(category) else {
+        return Vec::new();
+    };
+    let Some(extension_dir) = workshop_extension_dir(extension) else {
+        return vec!["无法定位 TEF 资源包目录".to_owned()];
+    };
+    let directory = extension_dir.join(folder);
+    let files = match std::fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return vec!["未找到 TEF 资源包目录".to_owned()];
+        }
+        Err(_) => return vec!["无法读取 TEF 资源包目录".to_owned()],
+    };
+    let mut entries: Vec<_> = files
+        .filter_map(Result::ok)
+        .filter(|file| file.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|file| {
+            file.path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+        })
+        .map(|file| file.file_name().to_string_lossy().into_owned())
+        .collect();
+    let config = std::fs::read(extension_dir.join("config.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).ok());
+    let selected = std::fs::read(extension_dir.join("selected.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok());
+    for name in &mut entries {
+        let enabled = match category {
+            2 | 4 => config
+                .as_ref()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row["file"].as_str() == Some(name.as_str()))
+                })
+                .and_then(|row| row["enable"].as_bool()),
+            5 => selected
+                .as_ref()
+                .map(|file| file.as_deref() == Some(name.as_str())),
+            _ => None,
+        };
+        let state = match enabled {
+            Some(true) if category == 5 => "当前选用",
+            Some(true) => "配置已启用",
+            Some(false) if category == 5 => "未选用",
+            Some(false) => "配置未启用",
+            None => "状态未知",
+        };
+        *name = format!("{state}  {name}");
+    }
+    entries.sort_unstable();
+    if entries.is_empty() {
+        entries.push("目录里没有 ZIP 资源包".to_owned());
+    }
+    entries
+}
+
+fn workshop_entry_name(id: &str, category: usize) -> &str {
+    if category == 1 {
+        id.rsplit('.').next().unwrap_or(id)
+    } else {
+        let stem = id
+            .strip_suffix(".zip")
+            .or_else(|| id.strip_suffix(".ZIP"))
+            .unwrap_or(id);
+        let stem = ["tex_", "audio_", "lang_", "font_"]
+            .into_iter()
+            .find_map(|prefix| stem.strip_prefix(prefix))
+            .unwrap_or(stem);
+        stem.rsplit_once('-')
+            .filter(|(name, author)| !name.is_empty() && !author.is_empty())
+            .map_or(stem, |(name, _)| name)
+    }
+}
+
+fn workshop_display_row(
+    entry: &str,
+    category: usize,
+    draft: &std::collections::BTreeMap<String, bool>,
+) -> String {
+    let Some((status, id)) = entry.split_once("  ") else {
+        return entry.to_owned();
+    };
+    let name = workshop_entry_name(id, category);
+    let status = match draft.get(id) {
+        Some(true) if category == 5 => "待选用",
+        Some(false) if category == 5 => "待恢复默认",
+        None if category == 5 && !draft.is_empty() && status == "当前选用" => "待取消选用",
+        Some(true) => "待启用",
+        Some(false) => "待关闭",
+        None => status,
+    };
+    format!("{status}  {name}")
+}
+
+fn plan_workshop_packs(
+    packs: std::collections::BTreeSet<String>,
+    disabled: std::collections::BTreeSet<String>,
+) -> Result<Vec<WorkshopTextureEntry>, &'static str> {
+    let dir = workshop_extension_dir("texture").ok_or("无法读取材质包目录")?;
+    let config = std::fs::read(dir.join("config.json")).map_err(|_| "无法读取材质包优先级")?;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&config).map_err(|_| "无法读取材质包优先级")?;
+    let mut vanilla = std::collections::BTreeMap::new();
+    for name in &disabled {
+        for mut texture in index_workshop_pack(name)? {
+            texture.path = workshop_asset_path(&texture.path).ok_or("无法定位原版贴图路径")?;
+            texture.source = None;
+            vanilla.insert(texture.path.to_ascii_lowercase(), texture);
+        }
+    }
+    let mut candidates = packs.clone();
+    if !disabled.is_empty() {
+        let startup = WORKSHOP_STARTUP_TEXTURES
+            .get()
+            .and_then(Option::as_ref)
+            .ok_or("无法确认游戏启动时加载的材质包")?;
+        candidates.extend(startup.difference(&disabled).cloned());
+    }
+    let mut ordered: Vec<_> = candidates
+        .into_iter()
+        .map(|name| {
+            let priority = rows
+                .iter()
+                .find(|row| row["file"].as_str() == Some(name.as_str()))
+                .and_then(|row| row["priority"].as_i64())
+                .unwrap_or(i64::MAX);
+            (priority, name)
+        })
+        .collect();
+    ordered.sort_unstable();
+    let mut merged = std::collections::BTreeMap::new();
+    for (_, name) in ordered {
+        let textures = match index_workshop_pack(&name) {
+            Err("这个包的 Content/Images 目录没有 PNG 贴图") if !packs.contains(&name) => {
+                continue
+            }
+            result => result?,
+        };
+        for texture in textures {
+            let key = workshop_asset_path(&texture.path)
+                .ok_or("无法识别贴图路径")?
+                .to_ascii_lowercase();
+            if !packs.contains(&name) && !vanilla.contains_key(&key) {
+                continue;
+            }
+            merged.entry(key).or_insert(texture);
+        }
+    }
+    for (key, texture) in vanilla {
+        merged.entry(key).or_insert(texture);
+    }
+    let mut entries: Vec<_> = merged.into_values().collect();
+    entries.sort_by(|a, b| a.source.cmp(&b.source));
+    Ok(entries)
+}
+
+enum WorkshopDecode {
+    Indexed(usize),
+    Texture(DecodedWorkshopTexture),
+}
+
+fn stream_workshop_packs(
+    packs: std::collections::BTreeSet<String>,
+    disabled: std::collections::BTreeSet<String>,
+    send: &std::sync::mpsc::SyncSender<Result<WorkshopDecode, &'static str>>,
+) -> Result<(), &'static str> {
+    let entries = plan_workshop_packs(packs, disabled)?;
+    if send
+        .send(Ok(WorkshopDecode::Indexed(entries.len())))
+        .is_err()
+    {
+        return Ok(());
+    }
+    let mut archive = None;
+    for entry in entries {
+        let texture = decode_workshop_entry(entry, &mut archive)?;
+        if send.send(Ok(WorkshopDecode::Texture(texture))).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+enum WorkshopLanguageSource {
+    Json(CString),
+    Binary(std::sync::Arc<WorkshopBinaryLanguage>),
+}
+
+struct WorkshopBinaryLanguage {
+    data: Vec<u8>,
+    decoder: Vec<u8>,
+}
+
+#[cfg(target_os = "android")]
+thread_local! {
+    static WORKSHOP_LANGUAGE_CAPTURE: std::cell::RefCell<Option<(Handle, Handle, Vec<CString>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "android")]
+unsafe extern "C" fn workshop_capture_language(
+    method: Handle,
+    instance: Handle,
+    result: Handle,
+    args: *mut Handle,
+) -> bool {
+    WORKSHOP_LANGUAGE_CAPTURE.with(|capture| {
+        let mut capture = capture.borrow_mut();
+        if let Some((target, manager, texts)) = capture.as_mut() {
+            if method == *target && instance == *manager && !args.is_null() && !(*args).is_null() {
+                let text = *(*args).cast::<Handle>();
+                if text.is_null() {
+                    return false;
+                }
+                let Some(convert) = super::town_mood::patchlib_string_cstr else {
+                    return false;
+                };
+                let raw = convert(text);
+                if raw.is_null() {
+                    return false;
+                }
+                extern "C" {
+                    fn free(value: *mut c_void);
+                }
+                let copied = CStr::from_ptr(raw).to_owned();
+                free(raw.cast());
+                texts.push(copied);
+                return true;
+            }
+        }
+        drop(capture);
+        weapon::patchlib_method_invoke_args
+            .is_some_and(|invoke| invoke(method, instance, result, args))
+    })
+}
+
+#[cfg(target_os = "android")]
+unsafe fn workshop_decode_binary(
+    source: &WorkshopBinaryLanguage,
+    manager: Handle,
+    load_text: Handle,
+) -> Result<Vec<CString>, &'static str> {
+    type Invoke = unsafe extern "C" fn(Handle, Handle, Handle, *mut Handle) -> bool;
+    type Init = unsafe extern "C" fn(*const u8, usize);
+    type Load = unsafe extern "C" fn(Handle);
+    // Match TEF's local, lazy loading for a localizationbinary decoder.
+    let library =
+        crate::memdl::Library::from_image(source.decoder.clone(), 6).map_err(|error| {
+            trace_line(&format!(
+                "workshop: binary language decoder load failed: {error}"
+            ));
+            "无法加载汉化包自带的解码库"
+        })?;
+    let init = library
+        .get::<Init>(b"init\0")
+        .map_err(|_| "汉化解码库缺少 init 接口")?;
+    let load = library
+        .get::<Load>(b"load\0")
+        .map_err(|_| "汉化解码库缺少 load 接口")?;
+    macro_rules! bind_decoder_api {
+        ($symbol:literal, $api:expr, $signature:ty) => {{
+            let function: $signature = $api.ok_or("当前 TEF 内核缺少所需的汉化调用接口")?;
+            let slot = library.get::<*mut Option<$signature>>($symbol).map_err(|error| {
+                trace_line(&format!("workshop: binary decoder missing API slot: {error}"));
+                "汉化解码库 ABI 不匹配"
+            })?;
+            slot.write(Some(function));
+            slot
+        }};
+    }
+    bind_decoder_api!(
+        b"patchlib_type_get_type\0",
+        weapon::patchlib_type_get_type,
+        unsafe extern "C" fn(*const c_char, *const c_char) -> Handle
+    );
+    bind_decoder_api!(
+        b"patchlib_type_get_method_by_param_count\0",
+        weapon::patchlib_type_get_method_by_param_count,
+        unsafe extern "C" fn(Handle, *const c_char, c_int) -> Handle
+    );
+    bind_decoder_api!(
+        b"patchlib_string_create\0",
+        patchlib_string_create,
+        unsafe extern "C" fn(*const c_char) -> Handle
+    );
+    let invoke = bind_decoder_api!(
+        b"patchlib_method_invoke_args\0",
+        weapon::patchlib_method_invoke_args,
+        Invoke
+    );
+    init(source.data.as_ptr(), source.data.len());
+    // The package's load(manager) sends JSON to LoadLanguageFromFileText.
+    // Capture that one call through this library's API slot before changing the game.
+    invoke.write(Some(workshop_capture_language));
+    WORKSHOP_LANGUAGE_CAPTURE
+        .with(|state| *state.borrow_mut() = Some((load_text, manager, Vec::new())));
+    load(manager);
+    let texts = WORKSHOP_LANGUAGE_CAPTURE
+        .with(|state| state.borrow_mut().take())
+        .map(|(_, _, texts)| texts)
+        .unwrap_or_default();
+    if texts.is_empty()
+        || texts.iter().any(|text| {
+            !serde_json::from_slice::<serde_json::Value>(text.to_bytes())
+                .is_ok_and(|value| value.is_object())
+        })
+    {
+        return Err("二进制汉化解码没有返回有效译文");
+    }
+    Ok(texts)
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn workshop_decode_binary(
+    _: &WorkshopBinaryLanguage,
+    _: Handle,
+    _: Handle,
+) -> Result<Vec<CString>, &'static str> {
+    Err("二进制汉化解码需要 Android ARM64")
+}
+
+fn read_workshop_binary_language(
+    zip: &mut WorkshopZip,
+) -> Result<WorkshopLanguageSource, &'static str> {
+    use std::io::Read;
+    let config: serde_json::Value = serde_json::from_reader(
+        zip.by_name("config.json")
+            .map_err(|_| "找不到二进制汉化包配置")?
+            .take(64 * 1024),
+    )
+    .map_err(|_| "无法读取二进制汉化配置")?;
+    if config["fileextension"].as_str() != Some("localizationbinary") {
+        return Err("汉化包未声明支持的二进制格式");
+    }
+    let mut read = |name, limit| -> Result<Vec<u8>, &'static str> {
+        let entry = zip
+            .by_name(name)
+            .map_err(|_| "二进制汉化包缺少数据或解码库")?;
+        if entry.size() > limit {
+            return Err("二进制汉化文件过大");
+        }
+        let mut bytes = Vec::new();
+        entry
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "无法读取二进制汉化文件")?;
+        if bytes.len() as u64 > limit {
+            return Err("二进制汉化文件过大");
+        }
+        Ok(bytes)
+    };
+    let data = read("localization", 16 * 1024 * 1024)?;
+    if data.len() < 136 || !data.starts_with(b"TERRARIA_SECURE_LOCAL_v2.0") {
+        return Err("不支持的二进制汉化数据版本");
+    }
+    let decoder = read("lib/liblocalization.android.arm64.so", 8 * 1024 * 1024)?;
+    if !decoder.starts_with(b"\x7fELF\x02\x01") || decoder.get(18..20) != Some(&[183, 0]) {
+        return Err("汉化包缺少有效的 Android ARM64 解码库");
+    }
+    Ok(WorkshopLanguageSource::Binary(std::sync::Arc::new(
+        WorkshopBinaryLanguage { data, decoder },
+    )))
+}
+
+struct WorkshopLanguagePlan {
+    changes: std::collections::BTreeMap<String, bool>,
+    previous: Vec<WorkshopLanguageSource>,
+    next: Vec<WorkshopLanguageSource>,
+}
+
+fn workshop_language_files(name: &str) -> Result<Vec<WorkshopLanguageSource>, &'static str> {
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
+        return Err("汉化包文件名无效");
+    }
+    let dir = workshop_extension_dir("language").ok_or("无法读取汉化包目录")?;
+    let file =
+        std::fs::File::open(dir.join("language_packs").join(name)).map_err(|_| "无法打开汉化包")?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| "汉化包 ZIP 无法读取")?;
+    let mut files = std::collections::BTreeMap::new();
+    let mut bytes = 0;
+    for index in 0..zip.len() {
+        use std::io::Read;
+        let mut entry = zip.by_index(index).map_err(|_| "无法读取汉化文件")?;
+        let path = entry.name().replace('\\', "/").to_ascii_lowercase();
+        if !entry.is_file()
+            || entry.enclosed_name().is_none()
+            || !path.starts_with("localization/")
+            || !path.ends_with(".json")
+        {
+            continue;
+        }
+        let mut text = Vec::new();
+        entry
+            .by_ref()
+            .take(8 * 1024 * 1024 + 1)
+            .read_to_end(&mut text)
+            .map_err(|_| "无法读取汉化文件")?;
+        bytes += text.len();
+        if text.len() > 8 * 1024 * 1024 || bytes > 32 * 1024 * 1024 {
+            return Err("汉化 JSON 文件过大");
+        }
+        let text = text.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&text);
+        let value: serde_json::Value =
+            serde_json::from_slice(text).map_err(|_| "汉化 JSON 格式有误")?;
+        if !value.is_object() {
+            return Err("汉化 JSON 根节点必须是对象");
+        }
+        files.insert(
+            path,
+            CString::new(text).map_err(|_| "汉化 JSON 含无效字符")?,
+        );
+    }
+    if files.is_empty() {
+        return Ok(vec![read_workshop_binary_language(&mut zip)?]);
+    }
+    Ok(files
+        .into_values()
+        .map(WorkshopLanguageSource::Json)
+        .collect())
+}
+
+fn plan_workshop_language(
+    changes: std::collections::BTreeMap<String, bool>,
+) -> Result<WorkshopLanguagePlan, &'static str> {
+    let dir = workshop_extension_dir("language").ok_or("无法读取汉化配置")?;
+    let config = std::fs::read(dir.join("config.json")).map_err(|_| "无法读取汉化配置")?;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&config).map_err(|_| "无法解析汉化配置")?;
+    let mut ordered = Vec::new();
+    for row in rows {
+        let name = row["file"].as_str().ok_or("汉化配置缺少文件名")?.to_owned();
+        let enabled = row["enable"].as_bool().ok_or("汉化配置缺少启停状态")?;
+        let priority = row["priority"].as_i64().unwrap_or(i64::MAX);
+        let selected = changes.get(&name).copied().unwrap_or(enabled);
+        if enabled || selected {
+            ordered.push((priority, name, enabled, selected));
+        }
+    }
+    if changes
+        .keys()
+        .any(|name| !ordered.iter().any(|(_, file, _, _)| file == name))
+    {
+        return Err("汉化包配置已变化，请重新打开工坊");
+    }
+    // Lower priority numbers win, so load them last.
+    ordered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut previous = Vec::new();
+    let mut next = Vec::new();
+    for (_, name, enabled, selected) in ordered {
+        let files = workshop_language_files(&name)?;
+        if enabled {
+            previous.extend(files.iter().cloned());
+        }
+        if selected {
+            next.extend(files);
+        }
+    }
+    Ok(WorkshopLanguagePlan {
+        changes,
+        previous,
+        next,
+    })
+}
+
+unsafe fn apply_workshop_language(plan: &WorkshopLanguagePlan) -> Result<(), &'static str> {
+    let (Some(ty), Some(method), Some(invoke), Some(string)) = (
+        weapon::patchlib_type_get_type,
+        weapon::patchlib_type_get_method_by_param_count,
+        weapon::patchlib_method_invoke_args,
+        patchlib_string_create,
+    ) else {
+        return Err("PE 汉化刷新接口不可用");
+    };
+    let manager = ty(
+        c"Terraria.Localization".as_ptr(),
+        c"LanguageManager".as_ptr(),
+    );
+    if manager.is_null() {
+        return Err("找不到 PE 语言管理器");
+    }
+    let instance = read_value::<Handle>(find_field(manager, "Instance"), ptr::null_mut())
+        .filter(|value| !value.is_null())
+        .ok_or("PE 语言管理器尚未就绪")?;
+    let active = read_value::<Handle>(find_field(manager, "ActiveCulture"), instance)
+        .filter(|value| !value.is_null())
+        .ok_or("无法读取当前语言")?;
+    let fallback = read_value::<Handle>(find_field(manager, "_fallbackCulture"), instance)
+        .filter(|value| !value.is_null())
+        .ok_or("无法读取默认语言")?;
+    let load_base = method(manager, c"LoadFilesForCulture".as_ptr(), 1);
+    let load_text = method(manager, c"LoadLanguageFromFileText".as_ptr(), 1);
+    let copy = method(manager, c"ProcessCopyCommandsInTexts".as_ptr(), 0);
+    if [load_base, load_text, copy].contains(&ptr::null_mut()) {
+        return Err("PE 汉化刷新接口不可用");
+    }
+    let callback = read_value::<Handle>(find_field(manager, "OnLanguageChanged"), instance)
+        .unwrap_or(ptr::null_mut());
+    let notify = if callback.is_null() {
+        ptr::null_mut()
+    } else {
+        let callback_type = ty(
+            c"Terraria.Localization".as_ptr(),
+            c"LanguageChangeCallback".as_ptr(),
+        );
+        if callback_type.is_null() {
+            return Err("PE 语言刷新回调不可用");
+        }
+        let notify = method(callback_type, c"Invoke".as_ptr(), 1);
+        if notify.is_null() {
+            return Err("PE 语言刷新回调不可用");
+        }
+        notify
+    };
+    let mut decoded = std::collections::BTreeMap::new();
+    let mut materialize =
+        |sources: &[WorkshopLanguageSource]| -> Result<Vec<CString>, &'static str> {
+            let mut texts = Vec::new();
+            for source in sources {
+                match source {
+                    WorkshopLanguageSource::Json(text) => texts.push(text.clone()),
+                    WorkshopLanguageSource::Binary(binary) => {
+                        let key = std::sync::Arc::as_ptr(binary) as usize;
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            decoded.entry(key)
+                        {
+                            entry.insert(workshop_decode_binary(binary, instance, load_text)?);
+                        }
+                        texts.extend(decoded[&key].iter().cloned());
+                    }
+                }
+            }
+            Ok(texts)
+        };
+    let previous = materialize(&plan.previous)?;
+    let next = materialize(&plan.next)?;
+    let apply = |files: &[CString]| -> bool {
+        let call = |method, object, mut arg: Handle| {
+            let mut args = [ptr::from_mut(&mut arg).cast()];
+            invoke(method, object, ptr::null_mut(), args.as_mut_ptr())
+        };
+        if !call(load_base, instance, fallback)
+            || (active != fallback && !call(load_base, instance, active))
+        {
+            return false;
+        }
+        for file in files {
+            let text = string(file.as_ptr());
+            if text.is_null() || !call(load_text, instance, text) {
+                return false;
+            }
+        }
+        invoke(copy, instance, ptr::null_mut(), ptr::null_mut())
+            && (notify.is_null() || call(notify, callback, instance))
+    };
+    if !apply(&next) {
+        let restored = apply(&previous);
+        trace_line(&format!(
+            "workshop: language application failed, rollback={restored}"
+        ));
+        return Err("即时刷新汉化失败，详情见日志");
+    }
+    if let Err(error) = persist_workshop_packs("language", &plan.changes) {
+        let restored = apply(&previous);
+        trace_line(&format!(
+            "workshop: language configuration save failed: {error}, rollback={restored}"
+        ));
+        return Err("汉化配置保存失败，已尝试恢复原状态");
+    }
+    emit("workshop_language_reload_complete", plan.changes.len());
+    Ok(())
+}
+
+struct WorkshopReload {
+    mods: Option<(usize, std::collections::btree_map::IntoIter<String, bool>)>,
+    startup_mods: Option<std::collections::BTreeMap<String, bool>>,
+    font: Option<workshop_font::Job>,
+    applied: std::collections::BTreeSet<String>,
+    language: Option<std::sync::mpsc::Receiver<Result<WorkshopLanguagePlan, &'static str>>>,
+    started: Instant,
+    disabled: std::collections::BTreeSet<String>,
+    packs: std::collections::BTreeSet<String>,
+    decode: Option<std::sync::mpsc::Receiver<Result<WorkshopDecode, &'static str>>>,
+    prepared: Vec<WorkshopTexture>,
+    title_wait: Option<Instant>,
+    unresolved_originals: usize,
+    total: usize,
+}
+
+impl WorkshopReload {
+    fn start(
+        packs: std::collections::BTreeSet<String>,
+        disabled: std::collections::BTreeSet<String>,
+    ) -> Result<Self, &'static str> {
+        let decode = if !packs.is_empty() || !disabled.is_empty() {
+            let (send, receive) = std::sync::mpsc::sync_channel(2);
+            let files = packs.clone();
+            let off = disabled.clone();
+            std::thread::Builder::new()
+                .name("workshop-textures".into())
+                .spawn(move || {
+                    if let Err(error) = stream_workshop_packs(files, off, &send) {
+                        let _ = send.send(Err(error));
+                    }
+                })
+                .map_err(|_| "无法启动贴图读取任务")?;
+            Some(receive)
+        } else {
+            None
+        };
+        Ok(Self {
+            applied: Default::default(),
+            language: None,
+            font: None,
+            mods: None,
+            startup_mods: None,
+            started: Instant::now(),
+            packs,
+            disabled,
+            decode,
+            prepared: Vec::new(),
+            title_wait: None,
+            unresolved_originals: 0,
+            total: 0,
+        })
+    }
+
+    fn start_language(
+        changes: std::collections::BTreeMap<String, bool>,
+    ) -> Result<Self, &'static str> {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("workshop-language".into())
+            .spawn(move || {
+                let _ = send.send(plan_workshop_language(changes));
+            })
+            .map_err(|_| "无法启动汉化读取任务")?;
+        let mut reload = Self::start(Default::default(), Default::default())?;
+        reload.language = Some(receive);
+        Ok(reload)
+    }
+
+    fn start_font(draft: &std::collections::BTreeMap<String, bool>) -> Result<Self, &'static str> {
+        let (name, enabled) = draft.iter().next().ok_or("没有待应用的字体更改")?;
+        if draft.len() != 1 {
+            return Err("一次只能选用一个字体包");
+        }
+        let mut reload = Self::start(Default::default(), Default::default())?;
+        reload.font = Some(workshop_font::Job::start(enabled.then(|| name.clone()))?);
+        Ok(reload)
+    }
+
+    fn start_mods(
+        draft: std::collections::BTreeMap<String, bool>,
+        restart_pending: bool,
+    ) -> Result<Self, &'static str> {
+        let mut reload = Self::start(Default::default(), Default::default())?;
+        let dir = workshop_mod_directory().ok_or("无法定位 RustLoader 模组目录")?;
+        if !restart_pending && draft.keys().all(|id| crate::workshop_mod_can_toggle(&dir, id)) {
+            reload.mods = Some((draft.len(), draft.into_iter()));
+        } else {
+            if draft.keys().any(|id| crate::workshop_mod_config(&dir, id).is_none()) {
+                return Err("模组安装不完整，无法保存启动名单");
+            }
+            reload.startup_mods = Some(draft);
+        }
+        Ok(reload)
+    }
+
+    unsafe fn advance(&mut self, menu: &mut Menu) -> Result<bool, &'static str> {
+        if self.started.elapsed().as_millis() < 180 {
+            return Ok(false);
+        }
+        if let Some(changes) = self.startup_mods.take() {
+            if !in_main_menu() {
+                return Err("请回到主菜单再应用模组更改");
+            }
+            let dir = workshop_mod_directory().ok_or("无法定位 RustLoader 模组目录")?;
+            persist_workshop_mods(&dir, changes.iter().map(|(id, enabled)| (id.as_str(), *enabled)))
+                .map_err(|error| {
+                    trace_line(&format!("workshop: startup mod batch save failed: {error}"));
+                    "启动名单保存失败，关闭工坊可重试"
+                })?;
+            menu.workshop_pack_drafts[1].clear();
+            menu.workshop_restart_pending = true;
+            #[cfg(target_os = "android")]
+            if let Err(error) = std::fs::write(dir.join(RESTART_SPLASH_MARKER), b"") {
+                trace_line(&format!("workshop: restart loading marker write failed: {error}"));
+            }
+            return Ok(true);
+        }
+        if let Some((_, entries)) = &mut self.mods {
+            let Some((name, enabled)) = entries.next() else {
+                return Ok(true);
+            };
+            if !in_main_menu() {
+                return Err("请回到主菜单再应用模组更改");
+            }
+            let dir = workshop_mod_directory().ok_or("无法定位 RustLoader 模组目录")?;
+            if let Err(code) = crate::workshop_set_mod(&dir, &name, enabled) {
+                trace_line(&format!(
+                    "workshop: mod {name}, enable={enabled}, result={code}"
+                ));
+                return Err("模组切换失败，详情见日志");
+            }
+            if let Err(error) = persist_workshop_mod(&dir, &name, enabled) {
+                trace_line(&format!("workshop: mod {name}, save enable={enabled}: {error}"));
+                return Err("模组已切换，启动名单保存失败，关闭工坊可重试");
+            }
+            menu.workshop_pack_drafts[1].remove(&name);
+            trace_line(&format!("workshop: mod {name}, enabled={enabled}"));
+            return Ok(false);
+        }
+        if let Some(font) = &mut self.font {
+            let done = font.advance(&mut menu.workshop_font_state)?;
+            if done {
+                menu.workshop_pack_drafts[5].clear();
+            }
+            return Ok(done);
+        }
+        if let Some(language) = &self.language {
+            return match language.try_recv() {
+                Ok(plan) => {
+                    apply_workshop_language(&plan?)?;
+                    menu.workshop_pack_drafts[4].clear();
+                    Ok(true)
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(false),
+                Err(_) => Err("汉化读取任务已中断"),
+            };
+        }
+        if self.decode.is_none() && self.total == 0 {
+            if !menu.workshop_logos.is_empty() {
+                restore_workshop_textures(menu)?;
+            }
+            menu.workshop_runtime_packs.clear();
+            menu.workshop_disabled_startup.clear();
+            return Ok(true);
+        }
+        let frame = Instant::now();
+        while let Some(decode) = &self.decode {
+            if self.total > 0 && self.prepared.len() + self.unresolved_originals == self.total {
+                self.decode = None;
+                break;
+            }
+            let (field, slot, (width, height, rgba), path) = match decode.try_recv() {
+                Ok(Ok(WorkshopDecode::Indexed(total))) => {
+                    if total == 0 {
+                        return Err("没有需要加载的贴图");
+                    }
+                    self.total = total;
+                    continue;
+                }
+                Ok(Ok(WorkshopDecode::Texture(texture))) => texture,
+                Ok(Err(error)) => return Err(error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
+                Err(_) => return Err("贴图读取任务已中断"),
+            };
+            match prepare_workshop_texture(
+                field,
+                slot,
+                width,
+                height,
+                &rgba,
+                &menu.workshop_logos,
+                (width == 0).then_some(path.as_str()),
+                &path,
+            ) {
+                Some(texture) => self.prepared.push(texture),
+                None if width == 0 && field.to_bytes().is_empty() => {
+                    self.unresolved_originals += 1;
+                    trace_line(&format!("workshop: standalone original unavailable, leaving runtime texture untouched: {path}"));
+                }
+                None => {
+                    trace_line(&format!("workshop: reload slot unavailable: {path}"));
+                    return Err(if width == 0 {
+                        "原版贴图读取失败，已保留原有材质状态"
+                    } else {
+                        "有贴图未能在 PE 资源仓库加载，详情见日志"
+                    });
+                }
+            }
+            if frame.elapsed().as_millis() >= 3 {
+                return Ok(false);
+            }
+        }
+        for title in self.prepared.iter().filter(|texture| texture.native_title) {
+            let ready = read_value::<Handle>(title.value_field, title.replacement)
+                .and_then(|value| workshop_native_title_ready(value));
+            match ready {
+                Some(true) => {}
+                Some(false)
+                    if self
+                        .title_wait
+                        .get_or_insert_with(Instant::now)
+                        .elapsed()
+                        .as_secs()
+                        < 3 =>
+                {
+                    return Ok(false);
+                }
+                _ => {
+                    trace_line(&format!(
+                        "workshop: native title backing texture unavailable: {ready:?}"
+                    ));
+                    return Err("原版标题纹理尚未就绪，已保留当前标题");
+                }
+            }
+        }
+        // Decode and prepare against the baseline before touching the current overlays.
+        if !menu.workshop_logos.is_empty() {
+            restore_workshop_textures(menu)?;
+            menu.workshop_runtime_packs.clear();
+        }
+        // Sample each asset family once. These are cache/slot observations, not draw evidence.
+        let mut sampled = std::collections::BTreeSet::new();
+        for texture in &self.prepared {
+            if texture.repository_asset.is_null() && sampled.insert(texture.field as usize) {
+                let previous = read_value::<Handle>(texture.value_field, texture.original);
+                let next = read_value::<Handle>(texture.value_field, texture.replacement);
+                trace_line(&format!(
+                    "workshop: slot sample field={:p} index={:?} old={previous:?} new={next:?}",
+                    texture.field,
+                    texture.array.map(|(_, index)| index)
+                ));
+            }
+        }
+        let mut textures = std::mem::take(&mut self.prepared);
+        if let Some(index) = textures
+            .iter()
+            .position(|texture| !set_workshop_logo(texture, true))
+        {
+            self.prepared.extend(textures.drain(index + 1..));
+            menu.workshop_logos = textures;
+            let _ = restore_workshop_textures(menu);
+            return Err("贴图写入失败，已尝试恢复");
+        }
+        publish_workshop_layout_textures(&textures);
+        menu.workshop_logos = textures;
+        menu.workshop_runtime_packs = std::mem::take(&mut self.packs);
+        menu.workshop_disabled_startup = std::mem::take(&mut self.disabled);
+        Ok(true)
+    }
+
+    unsafe fn release(&mut self) {
+        if let Some(unroot) = super::patchlib_object_unroot {
+            for texture in self.prepared.drain(..) {
+                for root in texture._roots.into_iter().filter(|root| !root.is_null()) {
+                    unroot(root);
+                }
+            }
+        }
+    }
+}
+
+fn workshop_result_label(menu: &Menu, entry: &str, category: usize, search: bool) -> String {
+    let label = workshop_display_row(entry, category, &menu.workshop_pack_drafts[category]);
+    if search && category != 0 {
+        let kind = ["", "模组", "材质包", "", "汉化包", "字体包"][category];
+        format!("{kind} · {label}")
+    } else {
+        label
+    }
+}
+
+unsafe fn show_workshop_search(menu: &mut Menu, query: &str) {
+    if query.is_empty() {
+        return;
+    }
+    let query = query.to_lowercase();
+    let mut results = Vec::new();
+    let mut categories = Vec::new();
+    for category in [1, 2, 4, 5] {
+        for entry in workshop_entries(menu, category) {
+            let Some((_, id)) = entry.split_once("  ") else {
+                continue;
+            };
+            if workshop_entry_name(id, category)
+                .to_lowercase()
+                .contains(&query)
+            {
+                text_handle(menu, &workshop_result_label(menu, &entry, category, true));
+                results.push(entry);
+                categories.push(category);
+            }
+        }
+    }
+    if results.is_empty() {
+        text_handle(menu, "没有找到匹配的内容");
+        results.push("没有找到匹配的内容".to_owned());
+        categories.push(0);
+    }
+    text_handle(menu, "搜索结果");
+    text_handle(menu, "输入名称");
+    text_handle(menu, "下一页");
+    text_handle(menu, "上一页");
+    menu.workshop_notice = None;
+    menu.workshop_mods = Some(results);
+    menu.workshop_search_categories = categories;
+    menu.workshop_page = 0;
+    menu.workshop_press = None;
+    menu.workshop_pressed = true;
+}
+
+fn workshop_entries(menu: &Menu, category: usize) -> Vec<String> {
+    if category == 1 {
+        workshop_mod_entries(menu.workshop_restart_pending)
+    } else {
+        let mut entries = workshop_pack_entries(category);
+        if category == 2 {
+            for entry in &mut entries {
+                if let Some((_, file)) = entry.split_once("  ") {
+                    if menu.workshop_runtime_packs.contains(file) {
+                        *entry = format!("本次已加载  {file}");
+                    } else if menu.workshop_disabled_startup.contains(file) {
+                        *entry = format!("本次已关闭  {file}");
+                    } else if let Some(startup) =
+                        WORKSHOP_STARTUP_TEXTURES.get().and_then(Option::as_ref)
+                    {
+                        let configured = entry.starts_with("配置已启用  ");
+                        let runtime = startup.contains(file);
+                        if runtime != configured && !entry.starts_with("状态未知  ") {
+                            let state = if runtime {
+                                "仍在使用"
+                            } else {
+                                "本次未加载"
+                            };
+                            *entry = format!("{state}  {file}");
+                        }
+                    }
+                }
+            }
+        }
+        entries
     }
 }
 
@@ -3344,61 +6153,542 @@ unsafe fn draw_workshop(menu: &mut Menu, compacted: bool) {
             -1,
         );
     };
+    if let Some(mut reload) = menu.workshop_reload.take() {
+        if let Some(label) = cached_text(menu, "正在应用创意工坊更改") {
+            text(label, panel.y + panel.h * 2 / 5, 0.95);
+        }
+        let w = panel.w * 2 / 5;
+        let x = panel.x + (panel.w - w) / 2;
+        let y = panel.y + panel.h * 3 / 5;
+        let h = (panel.h / 45).max(4);
+        (menu.draw_rect)(batch, menu.fill_tex, Rect { x, y, w, h }, ROW_BG);
+        let (done, total) = reload.font.as_ref().map_or(
+            (
+                reload.prepared.len() + reload.unresolved_originals,
+                reload.total,
+            ),
+            |font| (font.done, font.total),
+        );
+        let (done, total) = reload
+            .mods
+            .as_ref()
+            .map_or((done, total), |(total, entries)| {
+                (*total - entries.len(), *total)
+            });
+        let (offset, fill) = if total == 0 {
+            let span = w / 4;
+            let phase = (reload.started.elapsed().as_secs_f32() * 1.7).rem_euclid(2.0);
+            (
+                ((w - span) as f32 * (1.0 - (phase - 1.0).abs())) as i32,
+                span,
+            )
+        } else {
+            (0, w * done as i32 / total as i32)
+        };
+        (menu.draw_rect)(
+            batch,
+            menu.fill_tex,
+            Rect {
+                x: x + offset,
+                y,
+                w: fill,
+                h,
+            },
+            ROW_TEXT,
+        );
+        match reload.advance(menu) {
+            Ok(false) => menu.workshop_reload = Some(reload),
+            Ok(true) => {
+                for name in &reload.applied {
+                    if let Some(enabled) = menu.workshop_pack_drafts[2].remove(name) {
+                        menu.workshop_texture_unsaved.insert(name.clone(), enabled);
+                    }
+                }
+                if let Err(error) =
+                    persist_workshop_packs("texture", &menu.workshop_texture_unsaved)
+                {
+                    trace_line(&format!(
+                        "workshop: texture configuration save failed: {error}"
+                    ));
+                    let message = "贴图已切换，启停状态保存失败，关闭工坊可重试";
+                    text_handle(menu, message);
+                    menu.workshop_notice = Some(message);
+                    return;
+                }
+                menu.workshop_texture_unsaved.clear();
+                if reload.unresolved_originals != 0 {
+                    trace_line(&format!(
+                        "workshop: saved texture selection with {} unresolved standalone originals",
+                        reload.unresolved_originals
+                    ));
+                    let message = "停用已保存，部分贴图需重进游戏恢复";
+                    text_handle(menu, message);
+                    menu.workshop_notice = Some(message);
+                    return;
+                }
+                if !menu.workshop_pack_drafts[1].is_empty() {
+                    match WorkshopReload::start_mods(
+                        menu.workshop_pack_drafts[1].clone(),
+                        menu.workshop_restart_pending,
+                    ) {
+                        Ok(next) => menu.workshop_reload = Some(next),
+                        Err(message) => {
+                            text_handle(menu, message);
+                            menu.workshop_notice = Some(message);
+                        }
+                    }
+                    return;
+                }
+                if !menu.workshop_pack_drafts[4].is_empty() {
+                    match WorkshopReload::start_language(menu.workshop_pack_drafts[4].clone()) {
+                        Ok(next) => menu.workshop_reload = Some(next),
+                        Err(message) => {
+                            text_handle(menu, message);
+                            text_handle(menu, "放弃更改");
+                            menu.workshop_notice = Some(message);
+                            menu.workshop_reload_failed = true;
+                        }
+                    }
+                    return;
+                }
+                if !menu.workshop_pack_drafts[5].is_empty() {
+                    match WorkshopReload::start_font(&menu.workshop_pack_drafts[5]) {
+                        Ok(next) => menu.workshop_reload = Some(next),
+                        Err(message) => {
+                            text_handle(menu, message);
+                            text_handle(menu, "放弃更改");
+                            menu.workshop_notice = Some(message);
+                            menu.workshop_reload_failed = true;
+                        }
+                    }
+                    return;
+                }
+                if menu
+                    .workshop_pack_drafts
+                    .iter()
+                    .any(|draft| !draft.is_empty())
+                {
+                    let message = "可热切换的材质已应用，其余改动仍待处理";
+                    text_handle(menu, message);
+                    text_handle(menu, "放弃更改");
+                    menu.workshop_notice = Some(message);
+                    menu.workshop_reload_failed = true;
+                } else if menu.workshop_restart_pending {
+                    #[cfg(target_os = "android")]
+                    if in_main_menu()
+                        && workshop_mod_directory()
+                            .is_some_and(|dir| dir.join("workshop-auto-restart").is_file())
+                    {
+                        let result = android_workshop_restart(true);
+                        trace_line(&format!("workshop: Android foreground restart={result:?}"));
+                    }
+                    let message = "模组改动已保存，请重新启动游戏";
+                    text_handle(menu, message);
+                    menu.workshop_notice = Some(message);
+                } else {
+                    menu.workshop_notice = None;
+                    WORKSHOP_OPEN.store(false, Ordering::Relaxed);
+                }
+                emit("workshop_reload_complete", 0);
+            }
+            Err(message) => {
+                reload.release();
+                menu.workshop_reload_failed = true;
+                text_handle(menu, "放弃更改");
+                text_handle(menu, message);
+                menu.workshop_notice = Some(message);
+            }
+        }
+        return;
+    }
     let footer = [position[0], position[1] - 38.0];
     let viewing_mods = menu.workshop_mods.is_some();
+    let searching = !menu.workshop_search_categories.is_empty();
+    let heading = if searching {
+        cached_text(menu, "搜索结果").unwrap_or(layout.labels[0])
+    } else {
+        layout.labels[if viewing_mods {
+            menu.workshop_category
+        } else {
+            0
+        }]
+    };
     text(
-        layout.labels[usize::from(viewing_mods)],
-        panel.y + panel.h / 10,
+        heading,
+        panel.y + panel.h / if viewing_mods { 10 } else { 16 },
         1.15,
     );
+    if menu.ui.ime.is_some() {
+        poll_ime(menu);
+        return;
+    }
+    let input_height = (panel.h / 12).max(1);
+    let input_y = panel.y + panel.h / 5;
+    let input = Rect {
+        x: panel.x + panel.w / 4,
+        y: input_y - input_height / 2,
+        w: panel.w / 2,
+        h: input_height,
+    };
+    if searching {
+        let pressed = menu.workshop_pressed && menu.workshop_press == Some(usize::MAX);
+        (menu.draw_rect)(
+            batch,
+            menu.fill_tex,
+            input,
+            if pressed { EDGE_BG } else { ROW_BG },
+        );
+        if let Some(label) = cached_text(menu, "输入名称") {
+            text(label, input_y, 0.9);
+        }
+    }
+    let row_y = |index: usize| {
+        panel.y
+            + if searching {
+                panel.h * (index as i32 + 3) / 10
+            } else {
+                panel.h * (index as i32 + 2) / 9
+            }
+    };
     if let Some(entries) = menu.workshop_mods.as_ref() {
         let first = menu.workshop_page * 5;
+        let category = menu.workshop_category;
+        let page_count = entries.len().div_ceil(5);
+        let page_y = panel.y + panel.h * 4 / 5;
+        let page_height = (panel.h / 13).max(1);
+        let page_width = (panel.w / 4).max(1);
+        let page_buttons = [
+            (
+                "上一页",
+                usize::MAX - 1,
+                panel.x + panel.w / 5,
+                menu.workshop_page > 0,
+            ),
+            (
+                "下一页",
+                usize::MAX - 2,
+                panel.x + panel.w * 4 / 5,
+                menu.workshop_page + 1 < page_count,
+            ),
+        ];
+        {
+            let (x, y, pressed) = current_touch().unwrap_or((-1, -1, false));
+            let line = panel.h / if searching { 10 } else { 9 };
+            let hit = (0..5)
+                .find(|&row| {
+                    (Rect {
+                        x: panel.x + 10,
+                        y: row_y(row) - line / 2,
+                        w: panel.w - 20,
+                        h: line,
+                    })
+                    .contains(x, y)
+                })
+                .map(|row| first + row);
+            let mut page_hit = None;
+            for (label, key, center, enabled) in page_buttons.into_iter().filter(|_| page_count > 1)
+            {
+                let rect = Rect {
+                    x: center - page_width / 2,
+                    y: page_y - page_height / 2,
+                    w: page_width,
+                    h: page_height,
+                };
+                (menu.draw_rect)(
+                    batch,
+                    menu.fill_tex,
+                    rect,
+                    if enabled { ROW_BG } else { EDGE_BG },
+                );
+                if let Some(label) = cached_text(menu, label) {
+                    draw_text(
+                        batch,
+                        label,
+                        center as f32,
+                        page_y as f32,
+                        if enabled {
+                            ROW_TEXT
+                        } else {
+                            Rgba { a: 120, ..ROW_TEXT }
+                        },
+                        0.78,
+                        0.5,
+                        0.5,
+                        -1,
+                    );
+                }
+                if enabled && rect.contains(x, y) {
+                    page_hit = Some(key);
+                }
+            }
+            let hit = if searching && input.contains(x, y) {
+                Some(usize::MAX)
+            } else {
+                page_hit.or(hit)
+            };
+            let was_pressed = std::mem::replace(&mut menu.workshop_pressed, pressed);
+            if pressed && !was_pressed {
+                menu.workshop_press = hit;
+            }
+            if !pressed && was_pressed {
+                let original = menu.workshop_press.take();
+                if let Some(index) = original.filter(|index| x < 0 || hit == Some(*index)) {
+                    if index == usize::MAX - 1 {
+                        menu.workshop_page = menu.workshop_page.saturating_sub(1);
+                        return;
+                    }
+                    if index == usize::MAX - 2 {
+                        menu.workshop_page = (menu.workshop_page + 1).min(page_count - 1);
+                        return;
+                    }
+                    if index == usize::MAX {
+                        open_keyboard(menu, None, c"");
+                        return;
+                    }
+                    let category = menu
+                        .workshop_search_categories
+                        .get(index)
+                        .copied()
+                        .unwrap_or(category);
+                    if let Some((state, name)) =
+                        entries.get(index).and_then(|entry| entry.split_once("  "))
+                    {
+                        let draft = &mut menu.workshop_pack_drafts[category];
+                        if matches!(
+                            state,
+                            "已加载"
+                                | "未加载"
+                                | "重启后启用"
+                                | "重启后停用"
+                                | "已启用 · 重启生效"
+                                | "未启用 · 重启生效"
+                                | "配置已启用"
+                                | "配置未启用"
+                                | "当前选用"
+                                | "未选用"
+                                | "本次已加载"
+                                | "本次已关闭"
+                                | "仍在使用"
+                                | "本次未加载"
+                        ) {
+                            let had_change = !draft.is_empty();
+                            let removed = draft.remove(name).is_some();
+                            if category == 5 {
+                                draft.clear();
+                            }
+                            if !removed && !(category == 5 && state == "当前选用" && had_change)
+                            {
+                                draft.insert(
+                                    name.to_owned(),
+                                    matches!(
+                                        state,
+                                        "未加载"
+                                            | "重启后停用"
+                                            | "未启用 · 重启生效"
+                                            | "配置未启用"
+                                            | "未选用"
+                                            | "本次已关闭"
+                                            | "本次未加载"
+                                    ),
+                                );
+                            }
+                            let labels: Vec<_> = entries
+                                .iter()
+                                .enumerate()
+                                .map(|(index, entry)| {
+                                    let row_category = menu
+                                        .workshop_search_categories
+                                        .get(index)
+                                        .copied()
+                                        .unwrap_or(category);
+                                    workshop_result_label(menu, entry, row_category, searching)
+                                })
+                                .collect();
+                            for label in labels {
+                                text_handle(menu, &label);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            if let Some(label) = cached_text(
+                menu,
+                menu.workshop_notice
+                    .unwrap_or("点击条目暂存更改，退出工坊时应用"),
+            )
+            .filter(|_| !searching && matches!(category, 2 | 4 | 5))
+            {
+                text(label, panel.y + panel.h / 5, 0.65);
+            }
+        }
         let labels: Vec<_> = entries
             .iter()
             .skip(first)
             .take(5)
-            .map(|entry| cached_text(menu, entry))
+            .enumerate()
+            .map(|(row, entry)| {
+                cached_text(
+                    menu,
+                    &workshop_result_label(
+                        menu,
+                        entry,
+                        menu.workshop_search_categories
+                            .get(first + row)
+                            .copied()
+                            .unwrap_or(category),
+                        searching,
+                    ),
+                )
+            })
             .collect();
         for (index, label) in labels.into_iter().enumerate() {
             if let Some(label) = label {
-                text(label, panel.y + panel.h * (index as i32 + 2) / 9, 0.78);
-            }
-        }
-        if entries.len() > 5 {
-            if let Some(label) = cached_text(menu, "下一页") {
-                if native_button(label, [footer[0], footer[1] - 40.0]) {
-                    menu.workshop_page = (menu.workshop_page + 1) % entries.len().div_ceil(5);
-                }
+                text(label, row_y(index), 0.78);
             }
         }
     } else {
-        for (index, label) in layout.labels[2..6].iter().enumerate() {
-            text(*label, panel.y + panel.h * (index as i32 + 3) / 9, 0.85);
+        if cached_text(menu, "搜索").is_none() {
+            text_handle(menu, "搜索");
         }
-        if native_button(layout.labels[1], [footer[0], footer[1] - 42.0]) {
-            let mut entries: Vec<_> = crate::mods()
-                .lock()
-                .map(|mods| {
-                    mods.iter()
-                        .filter(|(_, entry)| entry.initialized && !entry.cleanup_pending)
-                        .map(|(id, _)| String::from_utf8_lossy(id).into_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
-            entries.sort();
-            if entries.is_empty() {
-                entries.push("当前没有运行中的 Rust 模组".to_owned());
+        let search = cached_text(menu, "搜索");
+        let search_y = footer[1] - 42.0 * 6.0;
+        if search.is_some_and(|label| native_button(label, [footer[0], search_y])) {
+            for label in ["搜索结果", "输入名称", "输入模组或资源包名称"] {
+                text_handle(menu, label);
             }
-            for entry in &entries {
-                text_handle(menu, entry);
-            }
-            text_handle(menu, "下一页");
+            menu.workshop_mods = Some(vec!["输入模组或资源包名称".to_owned()]);
+            menu.workshop_search_categories = vec![0];
+            menu.workshop_notice = None;
             menu.workshop_page = 0;
-            menu.workshop_mods = Some(entries);
+            menu.workshop_press = None;
+            menu.workshop_pressed = true;
             return;
         }
+        for category in 1..=5 {
+            let y = footer[1] - 42.0 * (6 - category) as f32;
+            if native_button(layout.labels[category], [footer[0], y]) {
+                if category == 2 {
+                    scan_assets_once();
+                    text_handle(menu, "点击条目暂存更改，退出工坊时应用");
+                }
+                menu.workshop_search_categories.clear();
+                let entries = workshop_entries(menu, category);
+                for entry in &entries {
+                    let label =
+                        workshop_display_row(entry, category, &menu.workshop_pack_drafts[category]);
+                    text_handle(menu, &label);
+                }
+                text_handle(menu, "下一页");
+                text_handle(menu, "上一页");
+                menu.workshop_page = 0;
+                menu.workshop_category = category;
+                menu.workshop_press = None;
+                menu.workshop_pressed = true;
+
+                menu.workshop_mods = Some(entries);
+                return;
+            }
+        }
     }
-    if native_button(layout.labels[6], footer) && menu.workshop_mods.take().is_none() {
+    if !viewing_mods || menu.workshop_category == 2 {
+        if let Some(notice) = menu
+            .workshop_notice
+            .and_then(|notice| cached_text(menu, notice))
+        {
+            text(notice, panel.y + panel.h / 5, 0.65);
+        }
+    }
+    if !viewing_mods && menu.workshop_reload_failed {
+        if let Some(label) = cached_text(menu, "放弃更改") {
+            if native_button(label, [footer[0] - 270.0, footer[1]]) {
+                for draft in &mut menu.workshop_pack_drafts {
+                    draft.clear();
+                }
+                menu.workshop_reload_failed = false;
+                menu.workshop_notice = None;
+                WORKSHOP_OPEN.store(false, Ordering::Relaxed);
+                emit("workshop_closed", 0);
+                return;
+            }
+        }
+    }
+    if viewing_mods {
+        if native_button(layout.labels[6], footer) {
+            menu.workshop_mods = None;
+            menu.workshop_search_categories.clear();
+            menu.workshop_press = None;
+            menu.workshop_notice = None;
+        }
+        return;
+    }
+    if cached_text(menu, "关闭工坊").is_none() {
+        text_handle(menu, "关闭工坊");
+    }
+    if cached_text(menu, "关闭工坊").is_some_and(|label| native_button(label, footer)) {
+        if let Err(error) = persist_workshop_packs("texture", &menu.workshop_texture_unsaved) {
+            trace_line(&format!(
+                "workshop: texture configuration save retry failed: {error}"
+            ));
+            let message = "贴图已切换，启停状态保存失败，关闭工坊可重试";
+            text_handle(menu, message);
+            menu.workshop_notice = Some(message);
+            return;
+        }
+        menu.workshop_texture_unsaved.clear();
+        let draft = &menu.workshop_pack_drafts;
+        if draft.iter().any(|changes| !changes.is_empty()) {
+            let mut packs = menu.workshop_runtime_packs.clone();
+            let mut disabled = menu.workshop_disabled_startup.clone();
+            let mut applied = std::collections::BTreeSet::new();
+            for (name, enabled) in &draft[2] {
+                let startup = WORKSHOP_STARTUP_TEXTURES
+                    .get()
+                    .and_then(Option::as_ref)
+                    .is_some_and(|startup| startup.contains(name));
+                let changed = match (*enabled, startup) {
+                    (true, true) => disabled.remove(name),
+                    (true, false) => packs.insert(name.clone()),
+                    (false, true) => disabled.insert(name.clone()),
+                    (false, false) => packs.remove(name),
+                };
+                if changed {
+                    applied.insert(name.clone());
+                }
+            }
+            let reload = if applied.is_empty() {
+                if !draft[2].is_empty() {
+                    Err("材质包启停状态没有变化")
+                } else {
+                    if !draft[1].is_empty() {
+                        WorkshopReload::start_mods(draft[1].clone(), menu.workshop_restart_pending)
+                    } else if !draft[4].is_empty() {
+                        WorkshopReload::start_language(draft[4].clone())
+                    } else {
+                        WorkshopReload::start_font(&draft[5])
+                    }
+                }
+            } else {
+                WorkshopReload::start(packs, disabled).map(|mut reload| {
+                    reload.applied = applied;
+                    reload
+                })
+            };
+            match reload {
+                Ok(reload) => {
+                    text_handle(menu, "正在应用创意工坊更改");
+                    menu.workshop_reload_failed = false;
+                    menu.workshop_reload = Some(reload);
+                }
+                Err(message) => {
+                    menu.workshop_reload_failed = true;
+                    text_handle(menu, "放弃更改");
+                    text_handle(menu, message);
+                    menu.workshop_notice = Some(message);
+                }
+            }
+            return;
+        }
         WORKSHOP_OPEN.store(false, Ordering::Relaxed);
         emit("workshop_closed", 0);
     }
@@ -3427,25 +6717,6 @@ extern "C" fn on_pause_menu_post(instance: Handle, _: *mut Handle, _: Handle, _:
         dump_vanilla_layout();
         draw_menu()
     }
-}
-
-/// Pre hook on the vanilla `GUITransactionButton$$Draw` the pause menu calls.
-/// Read-only and allocation-free: captures the layout pointer the game itself
-/// passes so `try_native_entry` can borrow the exact same object instead of an
-/// element from `_items`, which turned out to be a different (hollow) object.
-extern "C" fn on_txn_draw_pre(
-    instance: Handle,
-    args: *mut Handle,
-    _: *const c_void,
-    _: Handle,
-) -> bool {
-    unsafe {
-        if !args.is_null() {
-            VANILLA_REAL_LAYOUT.store(*args as usize, Ordering::Relaxed);
-        }
-        VANILLA_REAL_INSTANCE.store(instance as usize, Ordering::Relaxed);
-    }
-    false
 }
 
 extern "C" fn on_shutdown_ui(_: Handle, object: *mut Handle, _: Handle, _: *const c_void) {
@@ -3548,19 +6819,19 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
         return;
     };
     trace(&format!("probe: logs_dir={}", dir.display()));
-    let file = match OpenOptions::new()
+    match OpenOptions::new()
         .create(true)
         .append(true)
         .open(dir.join("probe.log"))
     {
-        Ok(file) => file,
+        Ok(file) => {
+            trace("probe: probe.log opened");
+            *LOG.lock().unwrap() = Some(file);
+        }
         Err(error) => {
             trace(&format!("probe: cannot open probe.log: {error}"));
-            return;
         }
-    };
-    trace("probe: probe.log opened");
-    *LOG.lock().unwrap() = Some(file);
+    }
     let _ = START.set(Instant::now());
 
     let (Some(ty), Some(_field)) = (
@@ -3696,6 +6967,23 @@ pub(crate) unsafe fn install_once(logs_dir: *const c_char) {
     // pause-menu draw: creating a Texture2D before the GraphicsDevice exists
     // takes the process down.
     LOGS_DIR.store(logs_dir as usize, Ordering::Relaxed);
+    #[cfg(target_os = "android")]
+    if let Some(dir) = workshop_mod_directory() {
+        let pending = dir.join(RESTART_SPLASH_MARKER).is_file();
+        SHOW_RESTART_SPLASH.store(pending, Ordering::Relaxed);
+        if pending || dir.join("restart-probe").is_file() {
+            try_hook(
+                "restart_splash_probe",
+                main,
+                c"DrawSplash",
+                1,
+                on_noop,
+                Some(on_restart_splash_draw),
+            );
+        }
+    }
+    WORKSHOP_STARTUP_TEXTURES.get_or_init(read_workshop_startup_textures);
+    workshop_font::capture_startup_selection();
 
     if let Some(getter) = patchlib_type_get_method_by_param_names {
         let method = getter(main, c"get_gameMenu".as_ptr(), 0, ptr::null());
